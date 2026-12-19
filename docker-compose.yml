@@ -50,6 +50,10 @@ services:
       # true only behind a reverse proxy that sets X-Forwarded-For (rate limiting is per client IP).
       TRUST_PROXY: ${TRUST_PROXY:-false}
 
+      # Public website: told to refetch batches and the top banner after an edit. Empty = it refreshes hourly.
+      WEBSITE_REVALIDATE_URL: ${WEBSITE_REVALIDATE_URL:-}
+      WEBSITE_REVALIDATE_SECRET: ${WEBSITE_REVALIDATE_SECRET:-}
+
       # Email (verification and password reset OTPs)
       RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
       EMAIL_FROM: ${EMAIL_FROM:?set EMAIL_FROM in .env}
