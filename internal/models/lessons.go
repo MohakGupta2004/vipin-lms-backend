@@ -213,8 +213,8 @@ func (r *LessonRepository) LinkedLessonIDs(ctx context.Context, lessonID string)
 	return ids, rows.Err()
 }
 
-// DeleteLesson removes a lesson in one transaction: its notes and videos are deleted, its quizzes and the
-// lesson itself are soft-deleted (so students' quiz attempts are kept). The videos' folders are queued for
+// DeleteLesson removes a lesson in one transaction: its notes and videos are deleted and the lesson itself
+// is soft-deleted. The videos' folders are queued for
 // removal (see VideoRepository.Delete for resweepAfter). It returns the storage keys of the deleted notes'
 // files for the caller to remove, or sql.ErrNoRows if the lesson does not exist.
 func (r *LessonRepository) DeleteLesson(ctx context.Context, lessonID string, resweepAfter time.Duration) (objectKeys []string, err error) {
@@ -255,11 +255,6 @@ func (r *LessonRepository) DeleteLesson(ctx context.Context, lessonID string, re
 			DELETE FROM videos WHERE lesson_id = $1 RETURNING status, original_key
 		), `+queueDeletedVideoFiles("$2")+`
 		SELECT count(*) FROM gone`, lessonID, resweepAfter.Seconds())
-	if err != nil {
-		return nil, err
-	}
-
-	_, err = tx.ExecContext(ctx, "UPDATE quizzes SET deleted_at = now() WHERE lesson_id = $1 AND deleted_at IS NULL", lessonID)
 	if err != nil {
 		return nil, err
 	}

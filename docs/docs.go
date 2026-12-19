@@ -2362,6 +2362,167 @@ const docTemplate = `{
                 }
             }
         },
+        "/courses/{id}/quizzes": {
+            "get": {
+                "description": "Returns the quizzes of a course, oldest first, without their questions. The course instructor and enrolled students can see them; students see published quizzes only. Users not enrolled, or enrolled on a lower tier, see them too, with locked set on those their tier cannot open. Filter with ?type=mock_test or ?type=practice.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "quizzes"
+                ],
+                "summary": "List a course's quizzes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "mock_test or practice; omit for both",
+                        "name": "type",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Quizzes",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/utils.JSONResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/models.Quiz"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid type filter",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Not logged in",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Not enrolled in this course",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Course not found",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Course owner (instructor or admin) creates a quiz with all its questions and options in one request, in their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches (default true) also adds it to the other live batches; syncedCourseIds in the response lists those batches.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "quizzes"
+                ],
+                "summary": "Create a quiz in a course",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Quiz with questions and options",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.CreateQuizRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Quiz created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/utils.JSONResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/models.Quiz"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Malformed payload or invalid fields",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Not logged in",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an instructor",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Course not found, or not taught by this user",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/courses/{id}/status": {
             "patch": {
                 "description": "Course owner only: the instructor or admin whose id is the course's instructorId.",
@@ -4148,7 +4309,7 @@ const docTemplate = `{
         },
         "/lessons/{id}": {
             "delete": {
-                "description": "Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. Its quizzes are hidden, but students' past attempts are kept. The same chapter in the other live batches is deleted too; files still used by another batch are kept.",
+                "description": "Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. The same chapter in the other live batches is deleted too; files still used by another batch are kept.",
                 "produces": [
                     "application/json"
                 ],
@@ -4413,167 +4574,6 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "File storage is disabled (GCS_ENABLE is not true)",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/lessons/{id}/quizzes": {
-            "get": {
-                "description": "Returns the quizzes of a lesson without their questions. The course instructor and enrolled students can see them; students see published quizzes only. Users not enrolled, or enrolled on a lower tier, see them too, with locked set on those their tier cannot open (a free lesson does not unlock its quizzes). Filter with ?type=mock_test or ?type=practice.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "quizzes"
-                ],
-                "summary": "List a lesson's quizzes",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Lesson ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "mock_test or practice; omit for both",
-                        "name": "type",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Quizzes",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/utils.JSONResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "type": "array",
-                                            "items": {
-                                                "$ref": "#/definitions/models.Quiz"
-                                            }
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Invalid type filter",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "401": {
-                        "description": "Not logged in",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "403": {
-                        "description": "Not enrolled in this course",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Lesson not found",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal server error",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "description": "Course owner (instructor or admin) creates a quiz with all its questions and options in one request, on a lesson of their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches (default true) also adds it to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "quizzes"
-                ],
-                "summary": "Create a quiz on a lesson",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Lesson ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Quiz with questions and options",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handlers.CreateQuizRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Quiz created",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/utils.JSONResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/models.Quiz"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Malformed payload or invalid fields",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "401": {
-                        "description": "Not logged in",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "403": {
-                        "description": "Not an instructor",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Lesson not found, or not in a course this user teaches",
-                        "schema": {
-                            "$ref": "#/definitions/utils.JSONResponse"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal server error",
                         "schema": {
                             "$ref": "#/definitions/utils.JSONResponse"
                         }
@@ -4983,7 +4983,7 @@ const docTemplate = `{
         },
         "/me/quizzes": {
             "get": {
-                "description": "Every quiz across the user's courses, in course and lesson order, each with courseTitle, lessonTitle and the user's attempt summary: attemptCount, lastAttemptAt, and for mock tests bestPercent and passed. Students only get published quizzes of published lessons.",
+                "description": "Every quiz across the user's courses, in course and creation order, each with courseTitle and the user's attempt summary: attemptCount, lastAttemptAt, and for mock tests bestPercent and passed. Students only get published quizzes.",
                 "produces": [
                     "application/json"
                 ],
@@ -8449,12 +8449,6 @@ const docTemplate = `{
                 "lastAttemptAt": {
                     "type": "string"
                 },
-                "lessonId": {
-                    "type": "string"
-                },
-                "lessonTitle": {
-                    "type": "string"
-                },
                 "locked": {
                     "description": "Locked is set for users previewing a course: they see the quiz but cannot open it.",
                     "type": "boolean"
@@ -8809,9 +8803,6 @@ const docTemplate = `{
                 "isFree": {
                     "description": "read-only: free is in Tiers",
                     "type": "boolean"
-                },
-                "lessonId": {
-                    "type": "string"
                 },
                 "locked": {
                     "description": "Locked is set for users previewing a course: they see the quiz but cannot open it.",
@@ -9320,9 +9311,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "id": {
-                    "type": "string"
-                },
-                "lessonTitle": {
                     "type": "string"
                 },
                 "passed": {

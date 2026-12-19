@@ -193,9 +193,9 @@ func (r *CourseRepository) ListCatalog(ctx context.Context, userID string, freeO
 			       (SELECT COUNT(*) FROM notes n JOIN lessons l ON l.id = n.lesson_id AND l.deleted_at IS NULL
 			         WHERE n.course_id = c.id AND n.object_key IS NOT NULL AND n.visibility = 'course'
 			           AND n.deleted_at IS NULL AND l.is_published AND (c.is_free OR n.is_free)) AS free_notes,
-			       (SELECT COUNT(*) FROM quizzes q JOIN lessons l ON l.id = q.lesson_id AND l.deleted_at IS NULL
+			       (SELECT COUNT(*) FROM quizzes q
 			         WHERE q.course_id = c.id AND q.deleted_at IS NULL AND q.status = 'published'
-			           AND l.is_published AND (c.is_free OR q.is_free)) AS free_quizzes,
+			           AND (c.is_free OR q.is_free)) AS free_quizzes,
 			       (SELECT COUNT(*) FROM flashcards f JOIN flashcard_decks d ON d.id = f.deck_id AND d.deleted_at IS NULL
 			         LEFT JOIN lessons l ON l.id = d.lesson_id AND l.deleted_at IS NULL
 			         WHERE f.course_id = c.id AND f.deleted_at IS NULL AND d.status = 'published'
