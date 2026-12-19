@@ -47,7 +47,6 @@ type StudentAttempt struct {
 	QuizType    string    `json:"quizType"`
 	CourseID    string    `json:"courseId"`
 	CourseTitle string    `json:"courseTitle"`
-	LessonTitle string    `json:"lessonTitle"`
 	Score       int       `json:"score"`
 	Total       int       `json:"total"`
 	Percent     int       `json:"percent"`
@@ -79,7 +78,7 @@ const roster = `WITH r AS (
 
 // ListRoster returns one row per enrollment in the instructor's courses (one course if courseID is set, one
 // student if studentID is set), with what the student did there. Counts follow what the student can see:
-// ready videos and published tests of published lessons. Rows are in student name, then course title order.
+// ready videos of published lessons and published tests. Rows are in student name, then course title order.
 func (r *StudentRepository) ListRoster(ctx context.Context, instructorID, courseID, studentID string) ([]RosterRow, error) {
 	query := roster + `,
 	vids AS (
@@ -104,7 +103,6 @@ func (r *StudentRepository) ListRoster(ctx context.Context, instructorID, course
 			MAX(a.submitted_at) AS last_at
 		FROM r
 		JOIN quizzes q ON q.course_id = r.course_id AND q.deleted_at IS NULL AND q.status = 'published'
-		JOIN lessons l ON l.id = q.lesson_id AND l.deleted_at IS NULL AND l.is_published
 		LEFT JOIN quiz_attempts a ON a.quiz_id = q.id AND a.user_id = r.user_id AND a.submitted_at IS NOT NULL
 		GROUP BY r.user_id, r.course_id, q.id, q.type
 	),
@@ -224,7 +222,7 @@ func (r *StudentRepository) ListVideos(ctx context.Context, instructorID, studen
 // ListAttempts returns up to limit submitted test attempts of the student in the instructor's courses, newest first.
 func (r *StudentRepository) ListAttempts(ctx context.Context, instructorID, studentID string, limit int) ([]StudentAttempt, error) {
 	query := roster + `
-		SELECT a.id, q.id, q.title, q.type, c.id, c.title, COALESCE(l.title, ''),
+		SELECT a.id, q.id, q.title, q.type, c.id, c.title,
 			COALESCE(a.score, 0), COALESCE(a.total, 0),
 			COALESCE(ROUND(a.score * 100.0 / NULLIF(a.total, 0)), 0)::int,
 			CASE WHEN q.type = 'mock_test' THEN a.passed END,
@@ -233,7 +231,6 @@ func (r *StudentRepository) ListAttempts(ctx context.Context, instructorID, stud
 		JOIN quiz_attempts a ON a.user_id = r.user_id AND a.submitted_at IS NOT NULL
 		JOIN quizzes q ON q.id = a.quiz_id AND q.course_id = r.course_id
 		JOIN courses c ON c.id = q.course_id
-		LEFT JOIN lessons l ON l.id = q.lesson_id
 		ORDER BY a.submitted_at DESC, a.id
 		LIMIT $4`
 	rows, err := r.db.QueryContext(ctx, query, instructorID, nil, studentID, limit)
@@ -246,7 +243,7 @@ func (r *StudentRepository) ListAttempts(ctx context.Context, instructorID, stud
 	for rows.Next() {
 		var a StudentAttempt
 		var passed sql.NullBool
-		if err := rows.Scan(&a.ID, &a.QuizID, &a.QuizTitle, &a.QuizType, &a.CourseID, &a.CourseTitle, &a.LessonTitle,
+		if err := rows.Scan(&a.ID, &a.QuizID, &a.QuizTitle, &a.QuizType, &a.CourseID, &a.CourseTitle,
 			&a.Score, &a.Total, &a.Percent, &passed, &a.SubmittedAt); err != nil {
 			return nil, err
 		}

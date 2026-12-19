@@ -18,11 +18,10 @@ const (
 	QuizTypePractice = "practice"
 )
 
-// Quiz is a set of single-choice questions on a lesson.
+// Quiz is a set of single-choice questions in a course.
 type Quiz struct {
 	ID            string     `json:"id"`
 	CourseID      string     `json:"courseId"`
-	LessonID      string     `json:"lessonId"`
 	CreatedBy     string     `json:"createdBy"`
 	Title         string     `json:"title"`
 	Description   string     `json:"description"`
@@ -43,8 +42,7 @@ type Quiz struct {
 	// already attempted the quiz (edit response only).
 	SkippedCourseIDs []string `json:"skippedCourseIds,omitempty"`
 
-	SyncID          string `json:"-"` // links the same quiz in the other batches; see batch_sync.go
-	LessonPublished bool   `json:"-"` // students may only see quizzes of published lessons
+	SyncID string `json:"-"` // links the same quiz in the other batches; see batch_sync.go
 }
 
 // Question is one question of a quiz. Explanation is only sent to the instructor before submission.
@@ -111,7 +109,7 @@ func NewQuizRepository(db *sql.DB) *QuizRepository {
 
 // CreateQuiz saves the quiz with all its questions and options and fills in the generated fields.
 // If any insert fails, nothing is saved (transaction rollback). When syncBatches is set, the quiz and its
-// questions are also copied to the matching lesson of every live sibling batch.
+// questions are also copied to every live sibling batch.
 func (r *QuizRepository) CreateQuiz(ctx context.Context, q *Quiz, syncBatches bool) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -120,10 +118,10 @@ func (r *QuizRepository) CreateQuiz(ctx context.Context, q *Quiz, syncBatches bo
 	// Rollback does nothing if Commit already succeeded.
 	defer tx.Rollback()
 
-	query := `INSERT INTO quizzes (course_id, lesson_id, created_by, title, description, type, time_limit_sec, pass_percent, tiers, status)
-		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9::text[], $10)
+	query := `INSERT INTO quizzes (course_id, created_by, title, description, type, time_limit_sec, pass_percent, tiers, status)
+		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8::text[], $9)
 		RETURNING id, created_at, sync_id`
-	err = tx.QueryRowContext(ctx, query, q.CourseID, q.LessonID, q.CreatedBy, q.Title, q.Description,
+	err = tx.QueryRowContext(ctx, query, q.CourseID, q.CreatedBy, q.Title, q.Description,
 		q.Type, q.TimeLimitSec, q.PassPercent, tiersParam(q.Tiers), q.Status).Scan(&q.ID, &q.CreatedAt, &q.SyncID)
 	if err != nil {
 		return err
@@ -135,36 +133,21 @@ func (r *QuizRepository) CreateQuiz(ctx context.Context, q *Quiz, syncBatches bo
 	q.QuestionCount = len(q.Questions)
 
 	if syncBatches {
-		// Find the matching chapter (same lesson sync_id) in every live sibling; siblings without it are skipped.
-		rows, err := tx.QueryContext(ctx, `SELECT sib.id, l.id
-			FROM (`+liveSiblingBatches("$1")+`) sib
-			JOIN lessons l ON l.course_id = sib.id AND l.deleted_at IS NULL
-			  AND l.sync_id = (SELECT sync_id FROM lessons WHERE id = $2)
-			ORDER BY sib.id`, q.CourseID, q.LessonID)
+		rows, err := tx.QueryContext(ctx, liveSiblingBatches("$1")+" ORDER BY t.id", q.CourseID)
 		if err != nil {
 			return err
 		}
-		var siblingCourses, siblingLessons []string
-		for rows.Next() {
-			var courseID, lessonID string
-			if err := rows.Scan(&courseID, &lessonID); err != nil {
-				rows.Close()
-				return err
-			}
-			siblingCourses = append(siblingCourses, courseID)
-			siblingLessons = append(siblingLessons, lessonID)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		siblingCourses, err := scanCourseIDs(rows)
+		if err != nil {
 			return err
 		}
 
-		for i := range siblingCourses {
+		for _, courseID := range siblingCourses {
 			var copyID string
-			err := tx.QueryRowContext(ctx, `INSERT INTO quizzes (course_id, lesson_id, created_by, title, description, type, time_limit_sec, pass_percent, tiers, status, sync_id)
-				VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9::text[], $10, $11)
+			err := tx.QueryRowContext(ctx, `INSERT INTO quizzes (course_id, created_by, title, description, type, time_limit_sec, pass_percent, tiers, status, sync_id)
+				VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8::text[], $9, $10)
 				RETURNING id`,
-				siblingCourses[i], siblingLessons[i], q.CreatedBy, q.Title, q.Description,
+				courseID, q.CreatedBy, q.Title, q.Description,
 				q.Type, q.TimeLimitSec, q.PassPercent, tiersParam(q.Tiers), q.Status, q.SyncID).Scan(&copyID)
 			if err != nil {
 				return err
@@ -172,7 +155,7 @@ func (r *QuizRepository) CreateQuiz(ctx context.Context, q *Quiz, syncBatches bo
 			if err := insertQuestions(ctx, tx, copyID, cloneQuestions(q.Questions)); err != nil {
 				return err
 			}
-			q.SyncedCourseIDs = append(q.SyncedCourseIDs, siblingCourses[i])
+			q.SyncedCourseIDs = append(q.SyncedCourseIDs, courseID)
 		}
 	}
 
@@ -377,20 +360,19 @@ func (r *QuizRepository) SoftDelete(ctx context.Context, quizID string) error {
 	return tx.Commit()
 }
 
-// quizColumns are the columns scanQuiz reads, from quizzes aliased q joined to its lesson aliased l.
-const quizColumns = `q.id, q.course_id, q.lesson_id, q.created_by, q.title, COALESCE(q.description, ''),
+// quizColumns are the columns scanQuiz reads, from quizzes aliased q.
+const quizColumns = `q.id, q.course_id, q.created_by, q.title, COALESCE(q.description, ''),
 		q.type, q.time_limit_sec, q.pass_percent, q.tiers, q.is_free, q.status,
-		(SELECT COUNT(*) FROM questions qu WHERE qu.quiz_id = q.id), q.created_at, l.is_published, q.sync_id`
+		(SELECT COUNT(*) FROM questions qu WHERE qu.quiz_id = q.id), q.created_at, q.sync_id`
 
 const quizSelect = `SELECT ` + quizColumns + `
 	FROM quizzes q
-	JOIN lessons l ON l.id = q.lesson_id AND l.deleted_at IS NULL
 	WHERE q.deleted_at IS NULL`
 
 func scanQuiz(row interface{ Scan(...any) error }, q *Quiz) error {
 	var timeLimit, passPercent sql.NullInt32
-	err := row.Scan(&q.ID, &q.CourseID, &q.LessonID, &q.CreatedBy, &q.Title, &q.Description,
-		&q.Type, &timeLimit, &passPercent, scanTiers(&q.Tiers), &q.IsFree, &q.Status, &q.QuestionCount, &q.CreatedAt, &q.LessonPublished, &q.SyncID)
+	err := row.Scan(&q.ID, &q.CourseID, &q.CreatedBy, &q.Title, &q.Description,
+		&q.Type, &timeLimit, &passPercent, scanTiers(&q.Tiers), &q.IsFree, &q.Status, &q.QuestionCount, &q.CreatedAt, &q.SyncID)
 	if err != nil {
 		return err
 	}
@@ -440,14 +422,14 @@ func (r *QuizRepository) UpdateStatus(ctx context.Context, quizID, status string
 	return tx.Commit()
 }
 
-// ListByLesson returns a lesson's quizzes, oldest first. Drafts are left out unless includeDrafts is set.
+// ListByCourse returns a course's quizzes, oldest first. Drafts are left out unless includeDrafts is set.
 // A non-empty quizType keeps only quizzes of that type.
-func (r *QuizRepository) ListByLesson(ctx context.Context, lessonID string, includeDrafts bool, quizType string) ([]Quiz, error) {
+func (r *QuizRepository) ListByCourse(ctx context.Context, courseID string, includeDrafts bool, quizType string) ([]Quiz, error) {
 	query := quizSelect + `
-		AND q.lesson_id = $1 AND ($2 OR q.status = 'published') AND ($3 = '' OR q.type = $3)
+		AND q.course_id = $1 AND ($2 OR q.status = 'published') AND ($3 = '' OR q.type = $3)
 		ORDER BY q.created_at, q.id`
 
-	rows, err := r.db.QueryContext(ctx, query, lessonID, includeDrafts, quizType)
+	rows, err := r.db.QueryContext(ctx, query, courseID, includeDrafts, quizType)
 	if err != nil {
 		return nil, err
 	}

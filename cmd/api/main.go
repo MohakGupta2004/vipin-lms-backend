@@ -258,9 +258,9 @@ func main() {
 	mux.Handle("GET /api/v1/lessons/{id}/videos", authMiddleware.RequireAuth(http.HandlerFunc(videoHandler.ListLessonVideos)))
 	mux.Handle("GET /api/v1/courses/{id}/videos", authMiddleware.RequireAuth(http.HandlerFunc(videoHandler.ListCourseVideos)))
 
-	// quizzes on lessons (course owner creates and edits; enrolled students take them)
-	mux.Handle("POST /api/v1/lessons/{id}/quizzes", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.CreateQuiz)))
-	mux.Handle("GET /api/v1/lessons/{id}/quizzes", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.ListQuizzes)))
+	// quizzes in courses (course owner creates and edits; enrolled students take them)
+	mux.Handle("POST /api/v1/courses/{id}/quizzes", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.CreateQuiz)))
+	mux.Handle("GET /api/v1/courses/{id}/quizzes", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.ListQuizzes)))
 	mux.Handle("PATCH /api/v1/quizzes/{id}/status", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.UpdateQuizStatus)))
 	mux.Handle("GET /api/v1/quizzes/{id}", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.GetQuiz)))
 	mux.Handle("PATCH /api/v1/quizzes/{id}", authMiddleware.RequireAuth(http.HandlerFunc(quizHandler.UpdateQuiz)))

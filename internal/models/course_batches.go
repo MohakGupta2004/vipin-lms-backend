@@ -98,17 +98,16 @@ func copyBatchContent(ctx context.Context, tx *sql.Tx, src, dst string) error {
 		  FROM videos v JOIN id_map m ON m.old_id = v.lesson_id
 		  WHERE v.course_id = $1 AND v.kind = 'offline' AND v.status = 'ready'`, srcAndDst},
 
-		// tests: the quizzes of copied lessons, then their questions, then the options
+		// tests: every quiz of the course, then their questions, then the options. created_at is kept
+		// because it orders the tests.
 		{`INSERT INTO id_map (old_id)
-		  SELECT q.id FROM quizzes q JOIN id_map m ON m.old_id = q.lesson_id
-		  WHERE q.course_id = $1 AND q.deleted_at IS NULL`, srcOnly},
-		{`INSERT INTO quizzes (id, course_id, lesson_id, created_by, title, description, time_limit_sec, pass_percent,
-		                       status, type, tiers, sync_id)
-		  SELECT qm.new_id, $2, lm.new_id, q.created_by, q.title, q.description, q.time_limit_sec, q.pass_percent,
-		         q.status, q.type, q.tiers, q.sync_id
+		  SELECT id FROM quizzes WHERE course_id = $1 AND deleted_at IS NULL`, srcOnly},
+		{`INSERT INTO quizzes (id, course_id, created_by, title, description, time_limit_sec, pass_percent,
+		                       status, type, tiers, sync_id, created_at)
+		  SELECT qm.new_id, $2, q.created_by, q.title, q.description, q.time_limit_sec, q.pass_percent,
+		         q.status, q.type, q.tiers, q.sync_id, q.created_at
 		  FROM quizzes q
 		  JOIN id_map qm ON qm.old_id = q.id
-		  JOIN id_map lm ON lm.old_id = q.lesson_id
 		  WHERE q.course_id = $1`, srcAndDst},
 		{`INSERT INTO id_map (old_id)
 		  SELECT qu.id FROM questions qu JOIN id_map m ON m.old_id = qu.quiz_id`, nil},

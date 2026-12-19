@@ -17,7 +17,6 @@ type MyVideo struct {
 type MyQuiz struct {
 	Quiz
 	CourseTitle  string `json:"courseTitle"`
-	LessonTitle  string `json:"lessonTitle"`
 	AttemptCount int    `json:"attemptCount"`
 	// BestPercent is the best mock test score in percent; nil for practice sets and untried quizzes.
 	BestPercent *int `json:"bestPercent"`
@@ -186,8 +185,8 @@ func (r *LearningRepository) ContinueWatching(ctx context.Context, userID string
 }
 
 // ListQuizzes returns the quizzes of the user's courses (one course if courseID is set, one type if quizType
-// is set), in course and lesson order, each with the user's attempt summary. Learners only get published
-// quizzes of published lessons.
+// is set), in course and creation order, each with the user's attempt summary. Learners only get published
+// quizzes.
 func (r *LearningRepository) ListQuizzes(ctx context.Context, userID string, owner bool, courseID, quizType string) ([]MyQuiz, error) {
 	query := myCourses + `,
 	tries AS (
@@ -198,19 +197,18 @@ func (r *LearningRepository) ListQuizzes(ctx context.Context, userID string, own
 		WHERE a.user_id = $1 AND a.submitted_at IS NOT NULL
 		GROUP BY a.quiz_id
 	)
-		SELECT ` + quizColumns + `, c.title, l.title,
+		SELECT ` + quizColumns + `, c.title,
 			COALESCE(t.attempts, 0), t.best_pct, t.passed, t.last_at,
 			NOT ` + TierSQL("q.tiers", "mc.tier") + `
 		FROM quizzes q
 		JOIN mc ON mc.id = q.course_id
 		JOIN courses c ON c.id = q.course_id
-		JOIN lessons l ON l.id = q.lesson_id AND l.deleted_at IS NULL
 		LEFT JOIN tries t ON t.quiz_id = q.id
 		WHERE q.deleted_at IS NULL
-		  AND ($2 OR (q.status = 'published' AND l.is_published))
+		  AND ($2 OR q.status = 'published')
 		  AND ($3::uuid IS NULL OR q.course_id = $3::uuid)
 		  AND ($4 = '' OR q.type = $4)
-		ORDER BY c.title, c.id, l.position, q.created_at, q.id`
+		ORDER BY c.title, c.id, q.created_at, q.id`
 	rows, err := r.db.QueryContext(ctx, query, userID, owner, nullUUID(courseID), quizType)
 	if err != nil {
 		return nil, err
@@ -223,7 +221,7 @@ func (r *LearningRepository) ListQuizzes(ctx context.Context, userID string, own
 		var best sql.NullInt32
 		var passed sql.NullBool
 		var lastAt sql.NullTime
-		extra := withExtra{rows, []any{&q.CourseTitle, &q.LessonTitle, &q.AttemptCount, &best, &passed, &lastAt, &q.Locked}}
+		extra := withExtra{rows, []any{&q.CourseTitle, &q.AttemptCount, &best, &passed, &lastAt, &q.Locked}}
 		if err := scanQuiz(extra, &q.Quiz); err != nil {
 			return nil, err
 		}
@@ -269,9 +267,8 @@ func (r *LearningRepository) ListCourseProgress(ctx context.Context, userID stri
 			COALESCE(bool_or(a.passed), false) AS passed
 		FROM quizzes q
 		JOIN mc ON mc.id = q.course_id
-		JOIN lessons l ON l.id = q.lesson_id AND l.deleted_at IS NULL
 		LEFT JOIN quiz_attempts a ON a.quiz_id = q.id AND a.user_id = $1 AND a.submitted_at IS NOT NULL
-		WHERE q.deleted_at IS NULL AND ($2 OR (q.status = 'published' AND l.is_published))
+		WHERE q.deleted_at IS NULL AND ($2 OR q.status = 'published')
 		GROUP BY q.id, q.course_id, q.type
 	),
 	quiz AS (

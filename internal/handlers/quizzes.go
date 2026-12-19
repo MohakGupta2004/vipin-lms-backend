@@ -78,20 +78,20 @@ func NewQuizHandler(quizService *service.QuizService) *QuizHandler {
 
 // CreateQuiz godoc
 //
-//	@Summary		Create a quiz on a lesson
-//	@Description	Course owner (instructor or admin) creates a quiz with all its questions and options in one request, on a lesson of their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches (default true) also adds it to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.
+//	@Summary		Create a quiz in a course
+//	@Description	Course owner (instructor or admin) creates a quiz with all its questions and options in one request, in their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches (default true) also adds it to the other live batches; syncedCourseIds in the response lists those batches.
 //	@Tags			quizzes
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string									true	"Lesson ID"
+//	@Param			id		path		string									true	"Course ID"
 //	@Param			request	body		CreateQuizRequest						true	"Quiz with questions and options"
 //	@Success		201		{object}	utils.JSONResponse{data=models.Quiz}	"Quiz created"
 //	@Failure		400		{object}	utils.JSONResponse						"Malformed payload or invalid fields"
 //	@Failure		401		{object}	utils.JSONResponse						"Not logged in"
 //	@Failure		403		{object}	utils.JSONResponse						"Not an instructor"
-//	@Failure		404		{object}	utils.JSONResponse						"Lesson not found, or not in a course this user teaches"
+//	@Failure		404		{object}	utils.JSONResponse						"Course not found, or not taught by this user"
 //	@Failure		500		{object}	utils.JSONResponse						"Internal server error"
-//	@Router			/lessons/{id}/quizzes [post]
+//	@Router			/courses/{id}/quizzes [post]
 func (h *QuizHandler) CreateQuiz(w http.ResponseWriter, r *http.Request) {
 	user, ok := middleware.UserFromContext(r.Context())
 	if !ok {
@@ -267,19 +267,19 @@ func (h *QuizHandler) UpdateQuizStatus(w http.ResponseWriter, r *http.Request) {
 
 // ListQuizzes godoc
 //
-//	@Summary		List a lesson's quizzes
-//	@Description	Returns the quizzes of a lesson without their questions. The course instructor and enrolled students can see them; students see published quizzes only. Users not enrolled, or enrolled on a lower tier, see them too, with locked set on those their tier cannot open (a free lesson does not unlock its quizzes). Filter with ?type=mock_test or ?type=practice.
+//	@Summary		List a course's quizzes
+//	@Description	Returns the quizzes of a course, oldest first, without their questions. The course instructor and enrolled students can see them; students see published quizzes only. Users not enrolled, or enrolled on a lower tier, see them too, with locked set on those their tier cannot open. Filter with ?type=mock_test or ?type=practice.
 //	@Tags			quizzes
 //	@Produce		json
-//	@Param			id	path		string									true	"Lesson ID"
+//	@Param			id	path		string									true	"Course ID"
 //	@Param			type	query		string									false	"mock_test or practice; omit for both"
 //	@Success		200	{object}	utils.JSONResponse{data=[]models.Quiz}	"Quizzes"
 //	@Failure		401	{object}	utils.JSONResponse						"Not logged in"
 //	@Failure		400	{object}	utils.JSONResponse						"Invalid type filter"
 //	@Failure		403	{object}	utils.JSONResponse						"Not enrolled in this course"
-//	@Failure		404	{object}	utils.JSONResponse						"Lesson not found"
+//	@Failure		404	{object}	utils.JSONResponse						"Course not found"
 //	@Failure		500	{object}	utils.JSONResponse						"Internal server error"
-//	@Router			/lessons/{id}/quizzes [get]
+//	@Router			/courses/{id}/quizzes [get]
 func (h *QuizHandler) ListQuizzes(w http.ResponseWriter, r *http.Request) {
 	user, ok := middleware.UserFromContext(r.Context())
 	if !ok {

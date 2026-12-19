@@ -88,14 +88,14 @@ func NewQuizService(quizRepo *models.QuizRepository, lessonRepo *models.LessonRe
 	}
 }
 
-// CreateQuiz lets the course owner (instructor or admin) create a quiz with its questions and options on a
-// lesson of their course. Questions and options keep the order they were sent in.
-func (s *QuizService) CreateQuiz(ctx context.Context, user *models.User, lessonID string, in CreateQuizInput) (*models.Quiz, error) {
+// CreateQuiz lets the course owner (instructor or admin) create a quiz with its questions and options in
+// their course. Questions and options keep the order they were sent in.
+func (s *QuizService) CreateQuiz(ctx context.Context, user *models.User, courseID string, in CreateQuizInput) (*models.Quiz, error) {
 	if !user.CanTeach() {
 		return nil, ErrForbidden
 	}
-	if !uuidPattern.MatchString(lessonID) {
-		return nil, ErrLessonNotFound
+	if !uuidPattern.MatchString(courseID) {
+		return nil, ErrCourseNotFound
 	}
 
 	quiz, err := buildQuiz(in)
@@ -103,23 +103,15 @@ func (s *QuizService) CreateQuiz(ctx context.Context, user *models.User, lessonI
 		return nil, err
 	}
 
-	lesson, err := s.lessonRepo.GetLesson(ctx, lessonID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrLessonNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	// Not the teacher of this course: pretend the lesson does not exist.
-	if err := requireTeacher(ctx, s.lessonRepo, user, lesson.CourseID); err != nil {
+	// Not the teacher of this course: pretend the course does not exist.
+	if err := requireTeacher(ctx, s.lessonRepo, user, courseID); err != nil {
 		if errors.Is(err, ErrForbidden) {
-			return nil, ErrLessonNotFound
+			return nil, ErrCourseNotFound
 		}
 		return nil, err
 	}
 
-	quiz.CourseID = lesson.CourseID
-	quiz.LessonID = lesson.ID
+	quiz.CourseID = courseID
 	quiz.CreatedBy = user.ID
 	if err := s.quizRepo.CreateQuiz(ctx, quiz, in.SyncBatches); err != nil {
 		return nil, err
@@ -388,40 +380,24 @@ func (s *QuizService) ownedQuiz(ctx context.Context, user *models.User, quizID s
 	return quiz, nil
 }
 
-// ListQuizzes returns a lesson's quizzes, without questions, for the instructor or an enrolled student.
+// ListQuizzes returns a course's quizzes, without questions, for the instructor or an enrolled student.
 // Users without the tier get them too, with locked set on those they cannot open. A non-empty quizType keeps
 // only quizzes of that type.
-// Students only see published quizzes of published lessons.
-func (s *QuizService) ListQuizzes(ctx context.Context, user *models.User, lessonID, quizType string) ([]models.Quiz, error) {
+// Students only see published quizzes.
+func (s *QuizService) ListQuizzes(ctx context.Context, user *models.User, courseID, quizType string) ([]models.Quiz, error) {
 	if quizType != "" && quizType != models.QuizTypeMockTest && quizType != models.QuizTypePractice {
 		return nil, fmt.Errorf("%w: type must be mock_test or practice", ErrInvalidInput)
 	}
-	if !uuidPattern.MatchString(lessonID) {
-		return nil, ErrLessonNotFound
-	}
-	lesson, err := s.lessonRepo.GetLesson(ctx, lessonID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrLessonNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
 
-	isTeacher, tier, err := authorizeTier(ctx, s.lessonRepo, user, lesson.CourseID)
-	if errors.Is(err, ErrCourseNotFound) {
-		return nil, ErrLessonNotFound
-	}
+	isTeacher, tier, err := authorizeTier(ctx, s.lessonRepo, user, courseID)
 	if err != nil {
 		return nil, err
 	}
-	if !isTeacher && !lesson.IsPublished {
-		return nil, ErrLessonNotFound
-	}
-	quizzes, err := s.quizRepo.ListByLesson(ctx, lessonID, isTeacher, quizType)
+	quizzes, err := s.quizRepo.ListByCourse(ctx, courseID, isTeacher, quizType)
 	if err != nil || tier == models.TierUltra {
 		return quizzes, err
 	}
-	// Everyone sees every quiz, but can only open those tagged for their tier; a free lesson does not unlock them.
+	// Everyone sees every quiz, but can only open those tagged for their tier.
 	for i := range quizzes {
 		quizzes[i].Locked = !models.CanAccess(tier, quizzes[i].Tiers)
 	}
@@ -597,7 +573,7 @@ func (s *QuizService) ListAttempts(ctx context.Context, user *models.User, quizI
 }
 
 // authorizeQuiz loads a quiz the user may see: the course's instructor sees every quiz, an enrolled
-// student only published quizzes of published lessons, and only those tagged for their tier. Anything else looks like a missing quiz.
+// student only published quizzes, and only those tagged for their tier. Anything else looks like a missing quiz.
 func (s *QuizService) authorizeQuiz(ctx context.Context, user *models.User, quizID string) (*models.Quiz, bool, error) {
 	if !uuidPattern.MatchString(quizID) {
 		return nil, false, ErrQuizNotFound
@@ -617,7 +593,7 @@ func (s *QuizService) authorizeQuiz(ctx context.Context, user *models.User, quiz
 	if err != nil {
 		return nil, false, err
 	}
-	if !isTeacher && (quiz.Status != "published" || !quiz.LessonPublished) {
+	if !isTeacher && quiz.Status != "published" {
 		return nil, false, ErrQuizNotFound
 	}
 	if !models.CanAccess(tier, quiz.Tiers) {

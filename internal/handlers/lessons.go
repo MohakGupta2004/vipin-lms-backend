@@ -159,7 +159,7 @@ func (h *LessonHandler) UpdateLesson(w http.ResponseWriter, r *http.Request) {
 // DeleteLesson godoc
 //
 //	@Summary		Delete a lesson
-//	@Description	Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. Its quizzes are hidden, but students' past attempts are kept. The same chapter in the other live batches is deleted too; files still used by another batch are kept.
+//	@Description	Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. The same chapter in the other live batches is deleted too; files still used by another batch are kept.
 //	@Tags			lessons
 //	@Produce		json
 //	@Param			id	path		string							true	"Lesson ID"

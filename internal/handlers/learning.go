@@ -45,7 +45,7 @@ func (h *LearningHandler) ListMyVideos(w http.ResponseWriter, r *http.Request) {
 // ListMyQuizzes godoc
 //
 //	@Summary		List the quizzes of my courses
-//	@Description	Every quiz across the user's courses, in course and lesson order, each with courseTitle, lessonTitle and the user's attempt summary: attemptCount, lastAttemptAt, and for mock tests bestPercent and passed. Students only get published quizzes of published lessons.
+//	@Description	Every quiz across the user's courses, in course and creation order, each with courseTitle and the user's attempt summary: attemptCount, lastAttemptAt, and for mock tests bestPercent and passed. Students only get published quizzes.
 //	@Tags			me
 //	@Produce		json
 //	@Param			courseId	query		string										false	"Only this course"

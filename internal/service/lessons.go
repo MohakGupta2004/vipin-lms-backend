@@ -200,7 +200,7 @@ func (s *LessonService) UpdateLesson(ctx context.Context, user *models.User, les
 }
 
 // DeleteLesson lets the course owner (instructor or admin) delete a lesson. Its notes and videos and their
-// files are removed (files another batch still uses are kept); its quizzes are hidden but students' attempts are kept.
+// files are removed (files another batch still uses are kept).
 func (s *LessonService) DeleteLesson(ctx context.Context, user *models.User, lessonID string) error {
 	lesson, err := s.ownedLesson(ctx, user, lessonID)
 	if err != nil {
