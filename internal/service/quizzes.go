@@ -41,6 +41,7 @@ type CreateQuizInput struct {
 	Tiers        []string // nil = plus and premium; ultra is always included
 	IsFree       bool     // deprecated: true is the same as tiers [free]
 	Status       string   // "" = published
+	SyncBatches  bool     // also add the quiz to the other live batches
 	Questions    []CreateQuestionInput
 }
 
@@ -120,7 +121,7 @@ func (s *QuizService) CreateQuiz(ctx context.Context, user *models.User, lessonI
 	quiz.CourseID = lesson.CourseID
 	quiz.LessonID = lesson.ID
 	quiz.CreatedBy = user.ID
-	if err := s.quizRepo.CreateQuiz(ctx, quiz); err != nil {
+	if err := s.quizRepo.CreateQuiz(ctx, quiz, in.SyncBatches); err != nil {
 		return nil, err
 	}
 	return quiz, nil

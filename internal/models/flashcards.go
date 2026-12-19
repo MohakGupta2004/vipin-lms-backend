@@ -24,6 +24,10 @@ type FlashcardDeck struct {
 	MyMastered          int  `json:"myMastered"` // cards rated 4 or 5
 
 	LessonPublished bool `json:"-"` // students may only see decks of published lessons
+
+	SyncID string `json:"-"` // links the same deck in the other batches; see batch_sync.go
+	// SyncedCourseIDs lists the other batches a new deck was also added to (create response only).
+	SyncedCourseIDs []string `json:"syncedCourseIds,omitempty"`
 }
 
 // Flashcard is one front/back card of a deck. Front and Back are blank when Locked.
@@ -39,6 +43,10 @@ type Flashcard struct {
 	MyRating *int     `json:"myRating"` // nil = never rated
 	// Locked is set for users previewing a course: they see the card exists but cannot study it.
 	Locked bool `json:"locked,omitempty"`
+
+	SyncID string `json:"-"` // links the same card in the other batches; see batch_sync.go
+	// SyncedCourseIDs lists the other batches a new card was also added to (create response only).
+	SyncedCourseIDs []string `json:"syncedCourseIds,omitempty"`
 }
 
 type FlashcardRepository struct {
@@ -60,7 +68,7 @@ const deckColumns = `d.id, d.course_id, d.lesson_id, COALESCE(l.title, ''), c.ti
 			WHERE f.deck_id = d.id AND f.deleted_at IS NULL),
 		(SELECT COUNT(*) FROM flashcards f JOIN flashcard_reviews r ON r.flashcard_id = f.id AND r.user_id = $1
 			WHERE f.deck_id = d.id AND f.deleted_at IS NULL AND r.rating >= 4),
-		COALESCE(l.is_published, d.lesson_id IS NULL)`
+		COALESCE(l.is_published, d.lesson_id IS NULL), d.sync_id`
 
 // deckFrom joins a deck (d) to its course (c) and its lesson (l, absent for a course-wide deck).
 // A deck whose lesson was deleted is left out.
@@ -75,7 +83,7 @@ const deckSelect = `SELECT ` + deckColumns + ` ` + deckFrom + ` WHERE ` + deckLi
 func scanDeck(row interface{ Scan(...any) error }, d *FlashcardDeck) error {
 	var lessonID sql.NullString
 	err := row.Scan(&d.ID, &d.CourseID, &lessonID, &d.LessonTitle, &d.CourseTitle, &d.Status,
-		&d.CardCount, &d.FreeCardCount, &d.AccessibleCardCount, &d.MyReviewed, &d.MyMastered, &d.LessonPublished)
+		&d.CardCount, &d.FreeCardCount, &d.AccessibleCardCount, &d.MyReviewed, &d.MyMastered, &d.LessonPublished, &d.SyncID)
 	if err != nil {
 		return err
 	}
@@ -87,7 +95,7 @@ func scanDeck(row interface{ Scan(...any) error }, d *FlashcardDeck) error {
 }
 
 // cardColumns are the columns scanCard reads, from flashcards aliased f with the user's review as r.
-const cardColumns = `f.id, f.deck_id, f.course_id, f.front, f.back, f.tiers, f.is_free, f.position, r.rating`
+const cardColumns = `f.id, f.deck_id, f.course_id, f.front, f.back, f.tiers, f.is_free, f.position, r.rating, f.sync_id`
 
 // cardFrom joins a card to the review of user $1.
 const cardFrom = `FROM flashcards f
@@ -95,7 +103,7 @@ const cardFrom = `FROM flashcards f
 
 func scanCard(row interface{ Scan(...any) error }, f *Flashcard) error {
 	var rating sql.NullInt32
-	if err := row.Scan(&f.ID, &f.DeckID, &f.CourseID, &f.Front, &f.Back, scanTiers(&f.Tiers), &f.IsFree, &f.Position, &rating); err != nil {
+	if err := row.Scan(&f.ID, &f.DeckID, &f.CourseID, &f.Front, &f.Back, scanTiers(&f.Tiers), &f.IsFree, &f.Position, &rating, &f.SyncID); err != nil {
 		return err
 	}
 	if rating.Valid {
@@ -110,13 +118,64 @@ func scanCard(row interface{ Scan(...any) error }, f *Flashcard) error {
 // so low-rated cards come up about five times as often. 1 - random() is never 0, so ln() is always defined.
 const sessionOrder = `-ln(1 - random()) / (CASE WHEN r.rating IS NULL THEN 3 ELSE 6 - r.rating END)::float8`
 
-// CreateDeck saves an empty deck and fills in the generated fields. It returns a unique violation if the
+// CreateDeck saves an empty deck and fills in the generated fields. When syncBatches is set, a copy is
+// added to the matching lesson (or the course-wide deck) of every live sibling batch that has no deck
+// there yet, and the course ids of those batches are returned. It returns a unique violation if the
 // lesson (or the course, for a course-wide deck) already has a deck.
-func (r *FlashcardRepository) CreateDeck(ctx context.Context, courseID string, lessonID *string, createdBy, status string) (string, error) {
-	var id string
-	err := r.db.QueryRowContext(ctx, `INSERT INTO flashcard_decks (course_id, lesson_id, created_by, status)
-		VALUES ($1, $2, $3, $4) RETURNING id`, courseID, lessonID, createdBy, status).Scan(&id)
-	return id, err
+func (r *FlashcardRepository) CreateDeck(ctx context.Context, courseID string, lessonID *string, createdBy, status string, syncBatches bool) (id string, synced []string, err error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var syncID string
+	err = tx.QueryRowContext(ctx, `INSERT INTO flashcard_decks (course_id, lesson_id, created_by, status)
+		VALUES ($1, $2, $3, $4) RETURNING id, sync_id`, courseID, lessonID, createdBy, status).Scan(&id, &syncID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if syncBatches {
+		if lessonID == nil {
+			// The course-wide deck is copied to every live sibling that has none yet.
+			rows, err := tx.QueryContext(ctx, `INSERT INTO flashcard_decks (course_id, lesson_id, created_by, status, sync_id)
+				SELECT sib.id, NULL, $1, $2, $3
+				FROM (`+liveSiblingBatches("$4")+`) sib
+				WHERE NOT EXISTS (
+					SELECT 1 FROM flashcard_decks d
+					WHERE d.course_id = sib.id AND d.lesson_id IS NULL AND d.deleted_at IS NULL)
+				RETURNING course_id`, createdBy, status, syncID, courseID)
+			if err != nil {
+				return "", nil, err
+			}
+			if synced, err = scanCourseIDs(rows); err != nil {
+				return "", nil, err
+			}
+		} else {
+			// A sibling without the matching chapter (same lesson sync_id) or with its own deck is skipped.
+			rows, err := tx.QueryContext(ctx, `INSERT INTO flashcard_decks (course_id, lesson_id, created_by, status, sync_id)
+				SELECT sib.id, l.id, $1, $2, $3
+				FROM (`+liveSiblingBatches("$4")+`) sib
+				JOIN lessons l ON l.course_id = sib.id AND l.deleted_at IS NULL
+				  AND l.sync_id = (SELECT sync_id FROM lessons WHERE id = $5)
+				WHERE NOT EXISTS (
+					SELECT 1 FROM flashcard_decks d
+					WHERE d.course_id = sib.id AND d.lesson_id = l.id AND d.deleted_at IS NULL)
+				RETURNING course_id`, createdBy, status, syncID, courseID, *lessonID)
+			if err != nil {
+				return "", nil, err
+			}
+			if synced, err = scanCourseIDs(rows); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return "", nil, err
+	}
+	return id, synced, nil
 }
 
 // GetDeck returns one deck with the user's progress, or sql.ErrNoRows.
@@ -213,45 +272,152 @@ func (r *FlashcardRepository) queryDecks(ctx context.Context, query string, args
 	return decks, rows.Err()
 }
 
-// UpdateDeckStatus changes a deck's status. It returns sql.ErrNoRows if the deck does not exist.
+// UpdateDeckStatus changes a deck's status in every live batch that has the same deck. It returns
+// sql.ErrNoRows if the deck does not exist.
 func (r *FlashcardRepository) UpdateDeckStatus(ctx context.Context, deckID, status string) error {
-	var id string
-	return r.db.QueryRowContext(ctx, "UPDATE flashcard_decks SET status = $1 WHERE id = $2 AND deleted_at IS NULL RETURNING id",
-		status, deckID).Scan(&id)
-}
-
-// SetDeckTiers gives every card of the deck the same tiers.
-func (r *FlashcardRepository) SetDeckTiers(ctx context.Context, deckID string, tiers []string) error {
-	_, err := r.db.ExecContext(ctx, "UPDATE flashcards SET tiers = $2::text[] WHERE deck_id = $1 AND deleted_at IS NULL", deckID, tiersParam(tiers))
-	return err
-}
-
-// DeleteDeck soft-deletes a deck and its cards. Reviews are kept.
-func (r *FlashcardRepository) DeleteDeck(ctx context.Context, deckID string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	// Rollback does nothing if Commit already succeeded.
 	defer tx.Rollback()
 
-	var id string
-	err = tx.QueryRowContext(ctx, "UPDATE flashcard_decks SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id", deckID).Scan(&id)
+	var syncID, courseID string
+	err = tx.QueryRowContext(ctx, "SELECT sync_id, course_id FROM flashcard_decks WHERE id = $1 AND deleted_at IS NULL", deckID).
+		Scan(&syncID, &courseID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE flashcards SET deleted_at = now() WHERE deck_id = $1 AND deleted_at IS NULL", deckID); err != nil {
+	_, err = tx.ExecContext(ctx, `UPDATE flashcard_decks SET status = $1
+		WHERE deleted_at IS NULL
+		  AND (id = $2 OR (sync_id = $3 AND course_id IN (`+liveSiblingBatches("$4")+`)))`,
+		status, deckID, syncID, courseID)
+	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// CreateCard saves a card at the end of its deck and fills in the generated fields.
-func (r *FlashcardRepository) CreateCard(ctx context.Context, f *Flashcard, createdBy string) error {
+// SetDeckTiers gives every card of the deck, and of its copies in the other live batches, the same tiers.
+func (r *FlashcardRepository) SetDeckTiers(ctx context.Context, deckID string, tiers []string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var syncID, courseID string
+	err = tx.QueryRowContext(ctx, "SELECT sync_id, course_id FROM flashcard_decks WHERE id = $1 AND deleted_at IS NULL", deckID).
+		Scan(&syncID, &courseID)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `UPDATE flashcards SET tiers = $2::text[]
+		WHERE deck_id = $1 AND deleted_at IS NULL`, deckID, tiersParam(tiers))
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE flashcards SET tiers = $2::text[]
+		WHERE deleted_at IS NULL
+		  AND deck_id IN (SELECT d.id FROM flashcard_decks d
+		      WHERE d.sync_id = $3 AND d.id <> $1 AND d.deleted_at IS NULL
+		        AND d.course_id IN (`+liveSiblingBatches("$4")+`))`,
+		deckID, tiersParam(tiers), syncID, courseID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteDeck soft-deletes a deck and its cards in every live batch that has the same deck. Reviews are kept.
+func (r *FlashcardRepository) DeleteDeck(ctx context.Context, deckID string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var syncID, courseID string
+	err = tx.QueryRowContext(ctx, "SELECT sync_id, course_id FROM flashcard_decks WHERE id = $1 AND deleted_at IS NULL", deckID).
+		Scan(&syncID, &courseID)
+	if err != nil {
+		return err
+	}
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM flashcard_decks
+		WHERE deleted_at IS NULL
+		  AND (id = $1 OR (sync_id = $2 AND course_id IN (`+liveSiblingBatches("$3")+`)))`,
+		deckID, syncID, courseID)
+	if err != nil {
+		return err
+	}
+	deckIDs := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		deckIDs = append(deckIDs, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, id := range deckIDs {
+		if _, err := tx.ExecContext(ctx, "UPDATE flashcards SET deleted_at = now() WHERE deck_id = $1 AND deleted_at IS NULL", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE flashcard_decks SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// CreateCard saves a card at the end of its deck and fills in the generated fields. When syncBatches is
+// set, a copy is added to the end of the matching deck in every live sibling batch that has one.
+func (r *FlashcardRepository) CreateCard(ctx context.Context, f *Flashcard, createdBy string, syncBatches bool) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
 	query := `INSERT INTO flashcards (deck_id, course_id, created_by, front, back, tiers, position)
 		VALUES ($1, $2, $3, $4, $5, $6::text[],
 		        (SELECT COALESCE(MAX(position), 0) + 1 FROM flashcards WHERE deck_id = $1 AND deleted_at IS NULL))
-		RETURNING id, position`
-	return r.db.QueryRowContext(ctx, query, f.DeckID, f.CourseID, createdBy, f.Front, f.Back, tiersParam(f.Tiers)).Scan(&f.ID, &f.Position)
+		RETURNING id, position, sync_id`
+	err = tx.QueryRowContext(ctx, query, f.DeckID, f.CourseID, createdBy, f.Front, f.Back, tiersParam(f.Tiers)).
+		Scan(&f.ID, &f.Position, &f.SyncID)
+	if err != nil {
+		return err
+	}
+
+	if syncBatches {
+		rows, err := tx.QueryContext(ctx, `INSERT INTO flashcards (deck_id, course_id, created_by, front, back, tiers, position, sync_id)
+			SELECT d.id, d.course_id, $1, $2, $3, $4::text[],
+			       (SELECT COALESCE(MAX(x.position), 0) + 1 FROM flashcards x WHERE x.deck_id = d.id AND x.deleted_at IS NULL),
+			       $5
+			FROM flashcard_decks d
+			JOIN (`+liveSiblingBatches("$6")+`) sib ON sib.id = d.course_id
+			WHERE d.sync_id = (SELECT sync_id FROM flashcard_decks WHERE id = $7)
+			  AND d.deleted_at IS NULL
+			RETURNING course_id`,
+			createdBy, f.Front, f.Back, tiersParam(f.Tiers), f.SyncID, f.CourseID, f.DeckID)
+		if err != nil {
+			return err
+		}
+		if f.SyncedCourseIDs, err = scanCourseIDs(rows); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // GetCard returns one card with the user's rating, or sql.ErrNoRows.
@@ -317,17 +483,56 @@ func (r *FlashcardRepository) queryCards(ctx context.Context, query string, args
 	return cards, rows.Err()
 }
 
-// UpdateCard saves a card's front, back and tiers. It returns sql.ErrNoRows if the card does not exist.
+// UpdateCard saves a card's front, back and tiers in every live batch that has the same card.
+// It returns sql.ErrNoRows if the card does not exist.
 func (r *FlashcardRepository) UpdateCard(ctx context.Context, f *Flashcard) error {
-	var id string
-	return r.db.QueryRowContext(ctx, `UPDATE flashcards SET front = $1, back = $2, tiers = $3::text[]
-		WHERE id = $4 AND deleted_at IS NULL RETURNING id`, f.Front, f.Back, tiersParam(f.Tiers), f.ID).Scan(&id)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var syncID, courseID string
+	err = tx.QueryRowContext(ctx, "SELECT sync_id, course_id FROM flashcards WHERE id = $1 AND deleted_at IS NULL", f.ID).
+		Scan(&syncID, &courseID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE flashcards SET front = $1, back = $2, tiers = $3::text[]
+		WHERE deleted_at IS NULL
+		  AND (id = $4 OR (sync_id = $5 AND course_id IN (`+liveSiblingBatches("$6")+`)))`,
+		f.Front, f.Back, tiersParam(f.Tiers), f.ID, syncID, courseID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// DeleteCard soft-deletes a card. It returns sql.ErrNoRows if the card does not exist.
+// DeleteCard soft-deletes a card in every live batch that has the same card. It returns sql.ErrNoRows
+// if the card does not exist.
 func (r *FlashcardRepository) DeleteCard(ctx context.Context, cardID string) error {
-	var id string
-	return r.db.QueryRowContext(ctx, "UPDATE flashcards SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id", cardID).Scan(&id)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var syncID, courseID string
+	err = tx.QueryRowContext(ctx, "SELECT sync_id, course_id FROM flashcards WHERE id = $1 AND deleted_at IS NULL", cardID).
+		Scan(&syncID, &courseID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE flashcards SET deleted_at = now()
+		WHERE deleted_at IS NULL
+		  AND (id = $1 OR (sync_id = $2 AND course_id IN (`+liveSiblingBatches("$3")+`)))`,
+		cardID, syncID, courseID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // UpsertReview stores the user's latest rating of a card and counts the review.

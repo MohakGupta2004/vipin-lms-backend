@@ -404,6 +404,34 @@ func (h *CourseHandler) UpdateCourseVisibility(w http.ResponseWriter, r *http.Re
 	utils.WriteJSONResponse(w, http.StatusOK, course)
 }
 
+// ListLiveBatches godoc
+//
+//	@Summary		List the other live batches of a course
+//	@Description	Course owner only. Returns the other batches of the same course (same batch group and instructor) that are not deleted and not archived, in batch order. Draft, published and private batches are included; the course itself is left out.
+//	@Tags			courses
+//	@Produce		json
+//	@Param			id	path		string									true	"Course ID"
+//	@Success		200	{object}	utils.JSONResponse{data=[]models.Course}	"Live sibling batches"
+//	@Failure		401	{object}	utils.JSONResponse						"Not logged in"
+//	@Failure		403	{object}	utils.JSONResponse						"Not an instructor or admin"
+//	@Failure		404	{object}	utils.JSONResponse						"Course not found, or not owned by this user"
+//	@Failure		500	{object}	utils.JSONResponse						"Internal server error"
+//	@Router			/courses/{id}/batches [get]
+func (h *CourseHandler) ListLiveBatches(w http.ResponseWriter, r *http.Request) {
+	user, ok := middleware.UserFromContext(r.Context())
+	if !ok {
+		utils.WriteJSONResponse(w, http.StatusUnauthorized, "unauthorized access")
+		return
+	}
+
+	courses, err := h.courseService.ListLiveBatches(r.Context(), user, r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	utils.WriteJSONResponse(w, http.StatusOK, courses)
+}
+
 // CreateBatch godoc
 //
 //	@Summary		Start the next batch of a course

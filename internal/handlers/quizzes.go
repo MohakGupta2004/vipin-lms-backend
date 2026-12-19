@@ -24,6 +24,7 @@ type CreateQuizRequest struct {
 	Tiers        []string                `json:"tiers"`        // free, plus, premium; defaults to plus and premium; ultra is always included
 	IsFree       bool                    `json:"isFree"`       // deprecated: use tiers
 	Status       string                  `json:"status"`       // draft or published, defaults to published
+	SyncBatches  *bool                   `json:"syncBatches"`  // defaults to true: also add to the other live batches
 	Questions    []CreateQuestionRequest `json:"questions"`
 }
 
@@ -78,7 +79,7 @@ func NewQuizHandler(quizService *service.QuizService) *QuizHandler {
 // CreateQuiz godoc
 //
 //	@Summary		Create a quiz on a lesson
-//	@Description	Course owner (instructor or admin) creates a quiz with all its questions and options in one request, on a lesson of their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted).
+//	@Description	Course owner (instructor or admin) creates a quiz with all its questions and options in one request, on a lesson of their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches (default true) also adds it to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.
 //	@Tags			quizzes
 //	@Accept			json
 //	@Produce		json
@@ -114,6 +115,7 @@ func (h *QuizHandler) CreateQuiz(w http.ResponseWriter, r *http.Request) {
 		Tiers:        req.Tiers,
 		IsFree:       req.IsFree,
 		Status:       req.Status,
+		SyncBatches:  syncBatchesOn(req.SyncBatches),
 		Questions:    questionInputs(req.Questions),
 	}
 
@@ -147,7 +149,7 @@ func questionInputs(req []CreateQuestionRequest) []service.CreateQuestionInput {
 // UpdateQuiz godoc
 //
 //	@Summary		Edit a quiz
-//	@Description	Course owner (instructor or admin) changes only the fields that are sent. timeLimitSec 0 makes the quiz untimed. Sending questions replaces all of them, which is refused once any student has attempted the quiz. Changing type resets timeLimitSec and passPercent to the new type's defaults and, like replacing questions, is refused once any student has attempted the quiz. Returns the quiz with its questions and answers.
+//	@Description	Course owner (instructor or admin) changes only the fields that are sent. timeLimitSec 0 makes the quiz untimed. Sending questions replaces all of them, which is refused once any student has attempted the quiz. Changing type resets timeLimitSec and passPercent to the new type's defaults and, like replacing questions, is refused once any student has attempted the quiz. The same quiz in the other live batches follows the details; new questions are skipped in batches where students already attempted it (listed in skippedCourseIds). Returns the quiz with its questions and answers.
 //	@Tags			quizzes
 //	@Accept			json
 //	@Produce		json
@@ -201,7 +203,7 @@ func (h *QuizHandler) UpdateQuiz(w http.ResponseWriter, r *http.Request) {
 // DeleteQuiz godoc
 //
 //	@Summary		Delete a quiz
-//	@Description	Course owner (instructor or admin) deletes a quiz. It disappears for everyone, but students' past attempts and scores are kept in the database.
+//	@Description	Course owner (instructor or admin) deletes a quiz. It disappears for everyone, but students' past attempts and scores are kept in the database. The same quiz in the other live batches is deleted too.
 //	@Tags			quizzes
 //	@Produce		json
 //	@Param			id	path		string							true	"Quiz ID"
@@ -228,7 +230,7 @@ func (h *QuizHandler) DeleteQuiz(w http.ResponseWriter, r *http.Request) {
 // UpdateQuizStatus godoc
 //
 //	@Summary		Change quiz status
-//	@Description	Course owner (instructor or admin) publishes a quiz or moves it back to draft. Students only see published quizzes.
+//	@Description	Course owner (instructor or admin) publishes a quiz or moves it back to draft. Students only see published quizzes. The same quiz in the other live batches changes status too.
 //	@Tags			quizzes
 //	@Accept			json
 //	@Produce		json

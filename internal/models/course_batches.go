@@ -79,22 +79,22 @@ func copyBatchContent(ctx context.Context, tx *sql.Tx, src, dst string) error {
 
 		// lessons (chapters)
 		{`INSERT INTO id_map (old_id) SELECT id FROM lessons WHERE course_id = $1 AND deleted_at IS NULL`, srcOnly},
-		{`INSERT INTO lessons (id, course_id, title, lesson_type, content, is_free, is_published, position)
-		  SELECT m.new_id, $2, l.title, l.lesson_type, l.content, l.is_free, l.is_published, l.position
+		{`INSERT INTO lessons (id, course_id, title, lesson_type, content, is_free, is_published, position, sync_id)
+		  SELECT m.new_id, $2, l.title, l.lesson_type, l.content, l.is_free, l.is_published, l.position, l.sync_id
 		  FROM lessons l JOIN id_map m ON m.old_id = l.id
 		  WHERE l.course_id = $1`, srcAndDst},
 
 		// PDF notes the instructor shared (students' own notes are not course material)
-		{`INSERT INTO notes (author_id, course_id, lesson_id, title, content, visibility, file_name, object_key, size_bytes, tiers)
-		  SELECT n.author_id, $2, m.new_id, n.title, n.content, n.visibility, n.file_name, n.object_key, n.size_bytes, n.tiers
+		{`INSERT INTO notes (author_id, course_id, lesson_id, title, content, visibility, file_name, object_key, size_bytes, tiers, sync_id)
+		  SELECT n.author_id, $2, m.new_id, n.title, n.content, n.visibility, n.file_name, n.object_key, n.size_bytes, n.tiers, n.sync_id
 		  FROM notes n JOIN id_map m ON m.old_id = n.lesson_id
 		  WHERE n.course_id = $1 AND n.visibility = 'course' AND n.object_key IS NOT NULL AND n.deleted_at IS NULL`, srcAndDst},
 
 		// offline recordings that finished transcoding; Meet recordings belong to the batch that attended them
 		{`INSERT INTO videos (uploaded_by, course_id, lesson_id, title, description, kind, tiers,
-		                      original_key, hls_prefix, duration_sec, size_bytes, status)
+		                      original_key, hls_prefix, duration_sec, size_bytes, status, sync_id)
 		  SELECT v.uploaded_by, $2, m.new_id, v.title, v.description, v.kind, v.tiers,
-		         v.original_key, v.hls_prefix, v.duration_sec, v.size_bytes, v.status
+		         v.original_key, v.hls_prefix, v.duration_sec, v.size_bytes, v.status, v.sync_id
 		  FROM videos v JOIN id_map m ON m.old_id = v.lesson_id
 		  WHERE v.course_id = $1 AND v.kind = 'offline' AND v.status = 'ready'`, srcAndDst},
 
@@ -103,9 +103,9 @@ func copyBatchContent(ctx context.Context, tx *sql.Tx, src, dst string) error {
 		  SELECT q.id FROM quizzes q JOIN id_map m ON m.old_id = q.lesson_id
 		  WHERE q.course_id = $1 AND q.deleted_at IS NULL`, srcOnly},
 		{`INSERT INTO quizzes (id, course_id, lesson_id, created_by, title, description, time_limit_sec, pass_percent,
-		                       status, type, tiers)
+		                       status, type, tiers, sync_id)
 		  SELECT qm.new_id, $2, lm.new_id, q.created_by, q.title, q.description, q.time_limit_sec, q.pass_percent,
-		         q.status, q.type, q.tiers
+		         q.status, q.type, q.tiers, q.sync_id
 		  FROM quizzes q
 		  JOIN id_map qm ON qm.old_id = q.id
 		  JOIN id_map lm ON lm.old_id = q.lesson_id
@@ -126,14 +126,14 @@ func copyBatchContent(ctx context.Context, tx *sql.Tx, src, dst string) error {
 		  SELECT d.id FROM flashcard_decks d
 		  WHERE d.course_id = $1 AND d.deleted_at IS NULL
 		    AND (d.lesson_id IS NULL OR d.lesson_id IN (SELECT old_id FROM id_map))`, srcOnly},
-		{`INSERT INTO flashcard_decks (id, course_id, lesson_id, created_by, status)
-		  SELECT dm.new_id, $2, lm.new_id, d.created_by, d.status
+		{`INSERT INTO flashcard_decks (id, course_id, lesson_id, created_by, status, sync_id)
+		  SELECT dm.new_id, $2, lm.new_id, d.created_by, d.status, d.sync_id
 		  FROM flashcard_decks d
 		  JOIN id_map dm ON dm.old_id = d.id
 		  LEFT JOIN id_map lm ON lm.old_id = d.lesson_id
 		  WHERE d.course_id = $1`, srcAndDst},
-		{`INSERT INTO flashcards (deck_id, course_id, created_by, front, back, position, tiers)
-		  SELECT m.new_id, $2, f.created_by, f.front, f.back, f.position, f.tiers
+		{`INSERT INTO flashcards (deck_id, course_id, created_by, front, back, position, tiers, sync_id)
+		  SELECT m.new_id, $2, f.created_by, f.front, f.back, f.position, f.tiers, f.sync_id
 		  FROM flashcards f JOIN id_map m ON m.old_id = f.deck_id
 		  WHERE f.course_id = $1 AND f.deleted_at IS NULL`, srcAndDst},
 	}

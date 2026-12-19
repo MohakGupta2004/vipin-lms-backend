@@ -50,7 +50,7 @@ func NewNoteHandler(noteService *service.NoteService) *NoteHandler {
 // UploadNote godoc
 //
 //	@Summary		Share a PDF note on a lesson
-//	@Description	Course owner (instructor or admin) uploads a PDF note to a lesson of their course. Max 25 MB. tiers lists who can open it (default plus and premium; ultra always can); free lets users who are not enrolled open it too, even when its lesson is paid.
+//	@Description	Course owner (instructor or admin) uploads a PDF note to a lesson of their course. Max 25 MB. tiers lists who can open it (default plus and premium; ultra always can); free lets users who are not enrolled open it too, even when its lesson is paid. syncBatches (default true; send "false" to keep it in this batch only) also adds it to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.
 //	@Tags			notes
 //	@Accept			multipart/form-data
 //	@Produce		json
@@ -59,6 +59,7 @@ func NewNoteHandler(noteService *service.NoteService) *NoteHandler {
 //	@Param			description	formData	string									false	"Short description (max 2000 characters)"
 //	@Param			tiers		formData	[]string								false	"Tiers that can open the note: free, plus, premium (repeat the field). Default plus and premium; ultra is always included"
 //	@Param			isFree		formData	bool									false	"Deprecated: true is the same as tiers=free"
+//	@Param			syncBatches	formData	bool									false	"Also add to the other live batches (default true)"
 //	@Param			file		formData	file									true	"PDF file"
 //	@Success		201			{object}	utils.JSONResponse{data=models.Note}	"Note uploaded"
 //	@Failure		400			{object}	utils.JSONResponse						"Invalid form, file is not a PDF, or too large"
@@ -107,8 +108,18 @@ func (h *NoteHandler) UploadNote(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	syncBatches := true
+	if v := r.FormValue("syncBatches"); v != "" {
+		var err error
+		syncBatches, err = strconv.ParseBool(v)
+		if err != nil {
+			utils.WriteJSONResponse(w, http.StatusBadRequest, "syncBatches must be true or false")
+			return
+		}
+	}
+
 	note, err := h.noteService.UploadNote(r.Context(), user, r.PathValue("id"),
-		r.FormValue("title"), r.FormValue("description"), header.Filename, tiers, file)
+		r.FormValue("title"), r.FormValue("description"), header.Filename, tiers, syncBatches, file)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -217,7 +228,7 @@ func (h *NoteHandler) DownloadNote(w http.ResponseWriter, r *http.Request) {
 // UpdateNote godoc
 //
 //	@Summary		Edit a note
-//	@Description	Course owner (instructor or admin) edits a note's title, description, or the tiers that can open it (free, plus, premium; ultra always can). Free notes open for users who are not enrolled. Only the fields that are sent change; the PDF itself cannot be replaced.
+//	@Description	Course owner (instructor or admin) edits a note's title, description, or the tiers that can open it (free, plus, premium; ultra always can). Free notes open for users who are not enrolled. Only the fields that are sent change; the PDF itself cannot be replaced. The same note in the other live batches is updated too.
 //	@Tags			notes
 //	@Accept			json
 //	@Produce		json
@@ -260,7 +271,7 @@ func (h *NoteHandler) UpdateNote(w http.ResponseWriter, r *http.Request) {
 // DeleteNote godoc
 //
 //	@Summary		Delete a note
-//	@Description	Course owner (instructor or admin) deletes a note of their course. The PDF is removed too.
+//	@Description	Course owner (instructor or admin) deletes a note of their course. The PDF is removed too. The same note in the other live batches is deleted too; the file is kept if another note still uses it.
 //	@Tags			notes
 //	@Produce		json
 //	@Param			id	path		string							true	"Note ID"

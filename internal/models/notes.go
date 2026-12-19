@@ -28,6 +28,10 @@ type Note struct {
 
 	ObjectKey       string `json:"-"` // storage location, never sent to clients
 	LessonPublished bool   `json:"-"` // students may only see notes of published lessons
+
+	SyncID string `json:"-"` // links the same note in the other batches; see batch_sync.go
+	// SyncedCourseIDs lists the other batches a new note was also added to (create response only).
+	SyncedCourseIDs []string `json:"syncedCourseIds,omitempty"`
 }
 
 type NoteRepository struct {
@@ -40,18 +44,48 @@ func NewNoteRepository(db *sql.DB) *NoteRepository {
 	}
 }
 
-// Create saves a note row and fills in the generated fields.
-func (r *NoteRepository) Create(ctx context.Context, n *Note) error {
+// Create saves a note row and fills in the generated fields. When syncBatches is set, a copy is added to
+// the matching lesson of every live sibling batch, pointing at the same stored file.
+func (r *NoteRepository) Create(ctx context.Context, n *Note, syncBatches bool) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
 	query := `INSERT INTO notes (author_id, course_id, lesson_id, title, content, visibility, file_name, object_key, size_bytes, tiers)
 		VALUES ($1, $2, $3, $4, $5, 'course', $6, $7, $8, $9::text[])
-		RETURNING id, created_at`
+		RETURNING id, created_at, sync_id`
 
-	return r.db.QueryRowContext(ctx, query, n.UploadedBy, n.CourseID, n.LessonID, n.Title, n.Description,
-		n.FileName, n.ObjectKey, n.SizeBytes, tiersParam(n.Tiers)).Scan(&n.ID, &n.CreatedAt)
+	err = tx.QueryRowContext(ctx, query, n.UploadedBy, n.CourseID, n.LessonID, n.Title, n.Description,
+		n.FileName, n.ObjectKey, n.SizeBytes, tiersParam(n.Tiers)).Scan(&n.ID, &n.CreatedAt, &n.SyncID)
+	if err != nil {
+		return err
+	}
+
+	if syncBatches {
+		// A sibling without the matching chapter (same lesson sync_id) is skipped.
+		rows, err := tx.QueryContext(ctx, `INSERT INTO notes (author_id, course_id, lesson_id, title, content, visibility, file_name, object_key, size_bytes, tiers, sync_id)
+			SELECT $1, l.course_id, l.id, $2, $3, 'course', $4, $5, $6, $7::text[], $8
+			FROM (`+liveSiblingBatches("$9")+`) sib
+			JOIN lessons l ON l.course_id = sib.id AND l.deleted_at IS NULL
+			  AND l.sync_id = (SELECT sync_id FROM lessons WHERE id = $10)
+			RETURNING course_id`,
+			n.UploadedBy, n.Title, n.Description, n.FileName, n.ObjectKey, n.SizeBytes,
+			tiersParam(n.Tiers), n.SyncID, n.CourseID, n.LessonID)
+		if err != nil {
+			return err
+		}
+		if n.SyncedCourseIDs, err = scanCourseIDs(rows); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const noteSelect = `SELECT n.id, n.course_id, n.lesson_id, COALESCE(n.title, ''), n.content, n.file_name, n.size_bytes, n.tiers, n.is_free,
-		n.author_id, u.first_name || ' ' || u.last_name, n.created_at, n.object_key, l.is_published
+		n.author_id, u.first_name || ' ' || u.last_name, n.created_at, n.object_key, l.is_published, n.sync_id
 	FROM notes n
 	JOIN users u ON u.id = n.author_id
 	JOIN lessons l ON l.id = n.lesson_id AND l.deleted_at IS NULL
@@ -59,7 +93,7 @@ const noteSelect = `SELECT n.id, n.course_id, n.lesson_id, COALESCE(n.title, '')
 
 func scanNote(row interface{ Scan(...any) error }, n *Note) error {
 	return row.Scan(&n.ID, &n.CourseID, &n.LessonID, &n.Title, &n.Description, &n.FileName, &n.SizeBytes, scanTiers(&n.Tiers), &n.IsFree,
-		&n.UploadedBy, &n.UploaderName, &n.CreatedAt, &n.ObjectKey, &n.LessonPublished)
+		&n.UploadedBy, &n.UploaderName, &n.CreatedAt, &n.ObjectKey, &n.LessonPublished, &n.SyncID)
 }
 
 // ListByCourse returns a course's PDF notes, newest first. Empty lessonID means all lessons.
@@ -103,21 +137,74 @@ func (r *NoteRepository) Get(ctx context.Context, noteID string) (*Note, error) 
 	return &n, nil
 }
 
-// Update saves a PDF note's title, description and tiers. It returns sql.ErrNoRows if the note
-// does not exist.
+// Update saves a PDF note's title, description and tiers in every live batch that has the same note.
+// It returns sql.ErrNoRows if the note does not exist.
 func (r *NoteRepository) Update(ctx context.Context, n *Note) error {
-	var id string
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var courseID string
 	query := `UPDATE notes SET title = $1, content = $2, tiers = $3::text[]
-		WHERE id = $4 AND object_key IS NOT NULL AND deleted_at IS NULL RETURNING id`
-	return r.db.QueryRowContext(ctx, query, n.Title, n.Description, tiersParam(n.Tiers), n.ID).Scan(&id)
+		WHERE id = $4 AND object_key IS NOT NULL AND deleted_at IS NULL
+		RETURNING course_id, sync_id`
+	err = tx.QueryRowContext(ctx, query, n.Title, n.Description, tiersParam(n.Tiers), n.ID).
+		Scan(&courseID, &n.SyncID)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `UPDATE notes SET title = $1, content = $2, tiers = $3::text[]
+		WHERE sync_id = $4 AND id <> $5 AND object_key IS NOT NULL AND deleted_at IS NULL
+		  AND course_id IN (`+liveSiblingBatches("$6")+`)`,
+		n.Title, n.Description, tiersParam(n.Tiers), n.SyncID, n.ID, courseID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// Delete removes the note row and returns its storage key. It returns sql.ErrNoRows if the note
-// does not exist.
-func (r *NoteRepository) Delete(ctx context.Context, noteID string) (objectKey string, err error) {
-	query := "DELETE FROM notes WHERE id = $1 AND object_key IS NOT NULL RETURNING object_key"
-	err = r.db.QueryRowContext(ctx, query, noteID).Scan(&objectKey)
-	return objectKey, err
+// Delete removes the note in every live batch that has the same note and returns the storage keys it
+// pointed at. It returns sql.ErrNoRows if the note does not exist.
+func (r *NoteRepository) Delete(ctx context.Context, noteID string) (objectKeys []string, err error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var key, syncID, courseID string
+	err = tx.QueryRowContext(ctx, `DELETE FROM notes
+		WHERE id = $1 AND object_key IS NOT NULL
+		RETURNING object_key, sync_id, course_id`, noteID).Scan(&key, &syncID, &courseID)
+	if err != nil {
+		return nil, err
+	}
+	objectKeys = []string{key}
+
+	rows, err := tx.QueryContext(ctx, `DELETE FROM notes
+		WHERE sync_id = $1 AND id <> $2 AND object_key IS NOT NULL
+		  AND course_id IN (`+liveSiblingBatches("$3")+`)
+		RETURNING object_key`, syncID, noteID, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var copyKey string
+		if err := rows.Scan(&copyKey); err != nil {
+			return nil, err
+		}
+		objectKeys = append(objectKeys, copyKey)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return objectKeys, tx.Commit()
 }
 
 // FileInUse reports whether any note still points at this stored file. Batches copied from one course

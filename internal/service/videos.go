@@ -109,7 +109,7 @@ func validateVideoDescription(description string) error {
 // the video row ('uploading') and returns a signed form that lets the browser POST the HLS files straight into
 // the video's own hls/ folder. kind is offline (the default) or meet; tiers lists who can watch it
 // (nil = the kind's default).
-func (s *VideoService) RequestUpload(ctx context.Context, user *models.User, lessonID, fileName, description, kind string, tiers []string) (*VideoUpload, error) {
+func (s *VideoService) RequestUpload(ctx context.Context, user *models.User, lessonID, fileName, description, kind string, tiers []string, syncBatches bool) (*VideoUpload, error) {
 	if !user.CanTeach() {
 		return nil, ErrForbidden
 	}
@@ -150,6 +150,8 @@ func (s *VideoService) RequestUpload(ctx context.Context, user *models.User, les
 		Kind:        kind,
 		Tiers:       tiers,
 		OriginalKey: path.Join("courses", lesson.CourseID, "videos", id, "hls", hlsManifestName),
+		// Meet recordings belong to this batch only and never sync.
+		SyncBatches: syncBatches && kind == models.VideoKindOffline,
 	}
 	// Sign before inserting so a signing error leaves no row behind.
 	up, err := s.uploadForm(video)
@@ -239,7 +241,8 @@ func (s *VideoService) ConfirmUpload(ctx context.Context, user *models.User, vid
 	}
 
 	// Atomic: of two concurrent confirms only one gets past this.
-	if err := s.videoRepo.PublishUpload(ctx, video.ID, prefix, files.size); errors.Is(err, sql.ErrNoRows) {
+	syncedCourseIDs, err := s.videoRepo.PublishUpload(ctx, video.ID, prefix, files.size)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrVideoNotAwaitingUpload
 	} else if err != nil {
 		return nil, err
@@ -251,6 +254,7 @@ func (s *VideoService) ConfirmUpload(ctx context.Context, user *models.User, vid
 	video.Status = "ready"
 	video.SizeBytes = files.size
 	video.HLSPrefix = prefix
+	video.SyncedCourseIDs = syncedCourseIDs
 	return video, nil
 }
 
@@ -286,7 +290,7 @@ func (s *VideoService) UpdateVideo(ctx context.Context, user *models.User, video
 	if err := validateVideoDescription(video.Description); err != nil {
 		return nil, err
 	}
-	err = s.videoRepo.UpdateDetails(ctx, video.ID, video.Title, video.Description, video.Kind, video.Tiers)
+	err = s.videoRepo.UpdateDetails(ctx, video)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrVideoNotFound
 	}
@@ -309,15 +313,25 @@ func (s *VideoService) DeleteVideo(ctx context.Context, user *models.User, video
 	if !s.store.Enabled() {
 		return ErrStorageDisabled
 	}
-	busy, err := s.videoRepo.Delete(ctx, video.ID, videoResweepAfter())
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrVideoNotFound
-	}
+	// The same video in the other live batches goes with this one; they share the stored files.
+	ids, err := s.videoRepo.LinkedVideoIDs(ctx, video.ID)
 	if err != nil {
 		return err
 	}
-	if busy {
-		return ErrVideoProcessing
+	for _, id := range ids {
+		busy, err := s.videoRepo.Delete(ctx, id, videoResweepAfter())
+		if errors.Is(err, sql.ErrNoRows) {
+			if id == video.ID {
+				return ErrVideoNotFound
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if busy {
+			return ErrVideoProcessing
+		}
 	}
 	s.StartFileCleanup()
 	return nil

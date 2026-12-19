@@ -12,8 +12,9 @@ import (
 const maxFlashcardBodyBytes = 64 << 10 // 64 KB: a card is at most 2500 characters
 
 type CreateDeckRequest struct {
-	LessonID *string `json:"lessonId"` // omit for the course-wide deck
-	Status   string  `json:"status"`   // draft or published, defaults to draft
+	LessonID    *string `json:"lessonId"`    // omit for the course-wide deck
+	Status      string  `json:"status"`      // draft or published, defaults to draft
+	SyncBatches *bool   `json:"syncBatches"` // defaults to true: also add to the other live batches
 }
 
 type UpdateDeckStatusRequest struct {
@@ -31,10 +32,11 @@ type SetDeckFreeRequest struct {
 }
 
 type CreateFlashcardRequest struct {
-	Front  string   `json:"front"`
-	Back   string   `json:"back"`
-	Tiers  []string `json:"tiers"`  // free, plus, premium; defaults to plus and premium; ultra is always included
-	IsFree bool     `json:"isFree"` // deprecated: use tiers
+	Front       string   `json:"front"`
+	Back        string   `json:"back"`
+	Tiers       []string `json:"tiers"`       // free, plus, premium; defaults to plus and premium; ultra is always included
+	IsFree      bool     `json:"isFree"`      // deprecated: use tiers
+	SyncBatches *bool    `json:"syncBatches"` // defaults to true: also add to the other live batches
 }
 
 // UpdateFlashcardRequest changes only the fields that are sent.
@@ -96,7 +98,7 @@ func (h *FlashcardHandler) ListCourseDecks(w http.ResponseWriter, r *http.Reques
 // CreateDeck godoc
 //
 //	@Summary		Create a flashcard deck
-//	@Description	Course owner creates the deck of a lesson, or the course-wide deck when lessonId is omitted. A draft by default. One deck per lesson: 409 if it exists.
+//	@Description	Course owner creates the deck of a lesson, or the course-wide deck when lessonId is omitted. A draft by default. One deck per lesson: 409 if it exists. syncBatches (default true) also adds it to the matching lesson (or course-wide deck) of the other live batches that has none yet; syncedCourseIds in the response lists those batches.
 //	@Tags			flashcards
 //	@Accept			json
 //	@Produce		json
@@ -121,7 +123,7 @@ func (h *FlashcardHandler) CreateDeck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deck, err := h.flashcardService.CreateDeck(r.Context(), user, r.PathValue("id"),
-		service.CreateDeckInput{LessonID: req.LessonID, Status: req.Status})
+		service.CreateDeckInput{LessonID: req.LessonID, Status: req.Status, SyncBatches: syncBatchesOn(req.SyncBatches)})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -132,7 +134,7 @@ func (h *FlashcardHandler) CreateDeck(w http.ResponseWriter, r *http.Request) {
 // UpdateDeckStatus godoc
 //
 //	@Summary		Publish a flashcard deck or turn it back into a draft
-//	@Description	Course owner only. Students only see published decks.
+//	@Description	Course owner only. Students only see published decks. The same deck in the other live batches changes status too.
 //	@Tags			flashcards
 //	@Accept			json
 //	@Produce		json
@@ -166,7 +168,7 @@ func (h *FlashcardHandler) UpdateDeckStatus(w http.ResponseWriter, r *http.Reque
 // SetDeckTiers godoc
 //
 //	@Summary		Set the tiers of every card of a deck
-//	@Description	Course owner only. Gives all the deck's cards the same tiers at once (free, plus, premium; ultra is always included). Cards tagged free can be studied by users who are not enrolled.
+//	@Description	Course owner only. Gives all the deck's cards the same tiers at once (free, plus, premium; ultra is always included). Cards tagged free can be studied by users who are not enrolled. The cards of the same deck in the other live batches get the same tiers too.
 //	@Tags			flashcards
 //	@Accept			json
 //	@Produce		json
@@ -235,7 +237,7 @@ func (h *FlashcardHandler) SetDeckFree(w http.ResponseWriter, r *http.Request) {
 // DeleteDeck godoc
 //
 //	@Summary		Delete a flashcard deck
-//	@Description	Course owner only. Soft-deletes the deck and all its cards.
+//	@Description	Course owner only. Soft-deletes the deck and all its cards, including its copies in the other live batches.
 //	@Tags			flashcards
 //	@Produce		json
 //	@Param			id	path		string							true	"Deck ID"
@@ -287,7 +289,7 @@ func (h *FlashcardHandler) ListDeckCards(w http.ResponseWriter, r *http.Request)
 // CreateCard godoc
 //
 //	@Summary		Add a flashcard to a deck
-//	@Description	Course owner only. The card goes to the end of the deck. front is at most 500 characters, back at most 2000.
+//	@Description	Course owner only. The card goes to the end of the deck. front is at most 500 characters, back at most 2000. syncBatches (default true) also adds it to the end of the matching deck in every live batch that has one; syncedCourseIds in the response lists those batches.
 //	@Tags			flashcards
 //	@Accept			json
 //	@Produce		json
@@ -311,7 +313,7 @@ func (h *FlashcardHandler) CreateCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	card, err := h.flashcardService.CreateCard(r.Context(), user, r.PathValue("id"),
-		service.CreateCardInput{Front: req.Front, Back: req.Back, Tiers: req.Tiers, IsFree: req.IsFree})
+		service.CreateCardInput{Front: req.Front, Back: req.Back, Tiers: req.Tiers, IsFree: req.IsFree, SyncBatches: syncBatchesOn(req.SyncBatches)})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -322,7 +324,7 @@ func (h *FlashcardHandler) CreateCard(w http.ResponseWriter, r *http.Request) {
 // UpdateCard godoc
 //
 //	@Summary		Edit a flashcard
-//	@Description	Course owner only. Changes only the fields that are sent.
+//	@Description	Course owner only. Changes only the fields that are sent. The same card in the other live batches is updated too.
 //	@Tags			flashcards
 //	@Accept			json
 //	@Produce		json
@@ -357,7 +359,7 @@ func (h *FlashcardHandler) UpdateCard(w http.ResponseWriter, r *http.Request) {
 // DeleteCard godoc
 //
 //	@Summary		Delete a flashcard
-//	@Description	Course owner only.
+//	@Description	Course owner only. The same card in the other live batches is deleted too.
 //	@Tags			flashcards
 //	@Produce		json
 //	@Param			id	path		string							true	"Card ID"

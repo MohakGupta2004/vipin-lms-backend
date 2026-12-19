@@ -21,6 +21,10 @@ type Lesson struct {
 	// Locked is set for users previewing a course they are not enrolled in: the lesson's notes,
 	// quizzes and videos stay closed unless they are free on their own.
 	Locked bool `json:"locked,omitempty"`
+
+	SyncID string `json:"-"` // links the same chapter in the other batches; see batch_sync.go
+	// SyncedCourseIDs lists the other batches a new lesson was also added to (create response only).
+	SyncedCourseIDs []string `json:"syncedCourseIds,omitempty"`
 }
 
 type LessonRepository struct {
@@ -70,21 +74,50 @@ type CourseAccessInfo struct {
 	Free         bool // the whole course is free
 }
 
-// CreateLesson saves a new lesson at the end of the course and fills in the generated fields.
-func (r *LessonRepository) CreateLesson(ctx context.Context, l *Lesson) error {
+// CreateLesson saves a new lesson at the end of the course and fills in the generated fields. When
+// syncBatches is set, the lesson is also added to the end of every live sibling batch that has no copy yet.
+func (r *LessonRepository) CreateLesson(ctx context.Context, l *Lesson, syncBatches bool) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
 	query := `INSERT INTO lessons (course_id, title, lesson_type, content, is_free, is_published, position)
 		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6,
 		        (SELECT COALESCE(MAX(position), 0) + 1 FROM lessons WHERE course_id = $1 AND deleted_at IS NULL))
-		RETURNING id, position, created_at`
+		RETURNING id, position, created_at, sync_id`
 
-	return r.db.QueryRowContext(ctx, query, l.CourseID, l.Title, l.LessonType, l.Content, l.IsFree, l.IsPublished).
-		Scan(&l.ID, &l.Position, &l.CreatedAt)
+	err = tx.QueryRowContext(ctx, query, l.CourseID, l.Title, l.LessonType, l.Content, l.IsFree, l.IsPublished).
+		Scan(&l.ID, &l.Position, &l.CreatedAt, &l.SyncID)
+	if err != nil {
+		return err
+	}
+
+	if syncBatches {
+		// The copy keeps the source's sync_id, so edits and deletes follow it to this batch later.
+		rows, err := tx.QueryContext(ctx, `INSERT INTO lessons (course_id, title, lesson_type, content, is_free, is_published, position, sync_id)
+			SELECT sib.id, $1, $2, NULLIF($3, ''), $4, $5,
+			       (SELECT COALESCE(MAX(position), 0) + 1 FROM lessons x WHERE x.course_id = sib.id AND x.deleted_at IS NULL),
+			       $6
+			FROM (`+liveSiblingBatches("$7")+`) sib
+			RETURNING course_id`,
+			l.Title, l.LessonType, l.Content, l.IsFree, l.IsPublished, l.SyncID, l.CourseID)
+		if err != nil {
+			return err
+		}
+		if l.SyncedCourseIDs, err = scanCourseIDs(rows); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ListLessons returns a course's lessons in order. Unpublished lessons are left out unless includeUnpublished is set.
 func (r *LessonRepository) ListLessons(ctx context.Context, courseID string, includeUnpublished bool) ([]Lesson, error) {
 	query := `SELECT id, course_id, title, lesson_type, COALESCE(content, ''),
-		       is_free, is_published, position, created_at
+		       is_free, is_published, position, created_at, sync_id
 		FROM lessons
 		WHERE course_id = $1 AND deleted_at IS NULL AND ($2 OR is_published)
 		ORDER BY position, created_at`
@@ -99,7 +132,7 @@ func (r *LessonRepository) ListLessons(ctx context.Context, courseID string, inc
 	for rows.Next() {
 		var l Lesson
 		err := rows.Scan(&l.ID, &l.CourseID, &l.Title, &l.LessonType, &l.Content,
-			&l.IsFree, &l.IsPublished, &l.Position, &l.CreatedAt)
+			&l.IsFree, &l.IsPublished, &l.Position, &l.CreatedAt, &l.SyncID)
 		if err != nil {
 			return nil, err
 		}
@@ -111,29 +144,73 @@ func (r *LessonRepository) ListLessons(ctx context.Context, courseID string, inc
 // GetLesson returns one lesson that is not deleted, or sql.ErrNoRows.
 func (r *LessonRepository) GetLesson(ctx context.Context, lessonID string) (*Lesson, error) {
 	query := `SELECT id, course_id, title, lesson_type, COALESCE(content, ''),
-		       is_free, is_published, position, created_at
+		       is_free, is_published, position, created_at, sync_id
 		FROM lessons
 		WHERE id = $1 AND deleted_at IS NULL`
 
 	var l Lesson
 	err := r.db.QueryRowContext(ctx, query, lessonID).Scan(&l.ID, &l.CourseID, &l.Title, &l.LessonType,
-		&l.Content, &l.IsFree, &l.IsPublished, &l.Position, &l.CreatedAt)
+		&l.Content, &l.IsFree, &l.IsPublished, &l.Position, &l.CreatedAt, &l.SyncID)
 	if err != nil {
 		return nil, err
 	}
 	return &l, nil
 }
 
-// UpdateLesson saves the editable fields of a lesson. It returns sql.ErrNoRows if the lesson does not exist.
+// UpdateLesson saves the editable fields of a lesson in every live batch that has the same chapter.
+// It returns sql.ErrNoRows if the lesson does not exist.
 func (r *LessonRepository) UpdateLesson(ctx context.Context, l *Lesson) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
 	query := `UPDATE lessons SET title = $1, content = NULLIF($2, ''), is_free = $3, is_published = $4
 		WHERE id = $5 AND deleted_at IS NULL
 		RETURNING id, course_id, title, lesson_type, COALESCE(content, ''),
-		          is_free, is_published, position, created_at`
+		          is_free, is_published, position, created_at, sync_id`
 
-	return r.db.QueryRowContext(ctx, query, l.Title, l.Content, l.IsFree, l.IsPublished, l.ID).
+	err = tx.QueryRowContext(ctx, query, l.Title, l.Content, l.IsFree, l.IsPublished, l.ID).
 		Scan(&l.ID, &l.CourseID, &l.Title, &l.LessonType, &l.Content,
-			&l.IsFree, &l.IsPublished, &l.Position, &l.CreatedAt)
+			&l.IsFree, &l.IsPublished, &l.Position, &l.CreatedAt, &l.SyncID)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `UPDATE lessons SET title = $1, content = NULLIF($2, ''), is_free = $3, is_published = $4
+		WHERE sync_id = $5 AND id <> $6 AND deleted_at IS NULL
+		  AND course_id IN (`+liveSiblingBatches("$7")+`)`,
+		l.Title, l.Content, l.IsFree, l.IsPublished, l.SyncID, l.ID, l.CourseID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LinkedLessonIDs returns the lesson and its copies in the other live batches (same sync_id), so the
+// caller can delete all of them.
+func (r *LessonRepository) LinkedLessonIDs(ctx context.Context, lessonID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM lessons
+		WHERE deleted_at IS NULL
+		  AND (id = $1 OR (sync_id = (SELECT sync_id FROM lessons WHERE id = $1)
+		                   AND course_id IN (`+liveSiblingBatches("(SELECT course_id FROM lessons WHERE id = $1)")+`)))`,
+		lessonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // DeleteLesson removes a lesson in one transaction: its notes and videos are deleted, its quizzes and the

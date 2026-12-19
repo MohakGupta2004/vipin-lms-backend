@@ -1819,6 +1819,72 @@ const docTemplate = `{
             }
         },
         "/courses/{id}/batches": {
+            "get": {
+                "description": "Course owner only. Returns the other batches of the same course (same batch group and instructor) that are not deleted and not archived, in batch order. Draft, published and private batches are included; the course itself is left out.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "courses"
+                ],
+                "summary": "List the other live batches of a course",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Live sibling batches",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/utils.JSONResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/models.Course"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Not logged in",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an instructor or admin",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Course not found, or not owned by this user",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/utils.JSONResponse"
+                        }
+                    }
+                }
+            },
             "post": {
                 "description": "Course owner only. Copies the course into a new draft, public course in the same batch group with the next batch number (shown as 2.0, 3.0, ...). Lessons, PDF notes, offline recordings, tests and flashcards are copied; Meet recordings, enrollments and student progress are not. An empty body uses the source's title and a \"-batch-\u003cnumber\u003e\" slug.",
                 "consumes": [
@@ -1968,7 +2034,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Course owner creates the deck of a lesson, or the course-wide deck when lessonId is omitted. A draft by default. One deck per lesson: 409 if it exists.",
+                "description": "Course owner creates the deck of a lesson, or the course-wide deck when lessonId is omitted. A draft by default. One deck per lesson: 409 if it exists. syncBatches (default true) also adds it to the matching lesson (or course-wide deck) of the other live batches that has none yet; syncedCourseIds in the response lists those batches.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2123,7 +2189,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Course owner (instructor or admin) adds a lesson to their course. A lesson is a chapter: add as many PDF notes to it as needed with POST /lessons/{id}/notes. It goes at the end of the course and is published by default.",
+                "description": "Course owner (instructor or admin) adds a lesson to their course. A lesson is a chapter: add as many PDF notes to it as needed with POST /lessons/{id}/notes. It goes at the end of the course and is published by default. syncBatches (default true) also adds it to the other live batches of the course; syncedCourseIds in the response lists those batches.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3191,7 +3257,7 @@ const docTemplate = `{
         },
         "/flashcard-decks/{id}": {
             "delete": {
-                "description": "Course owner only. Soft-deletes the deck and all its cards.",
+                "description": "Course owner only. Soft-deletes the deck and all its cards, including its copies in the other live batches.",
                 "produces": [
                     "application/json"
                 ],
@@ -3254,7 +3320,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "Course owner only. Students only see published decks.",
+                "description": "Course owner only. Students only see published decks. The same deck in the other live batches changes status too.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3397,7 +3463,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Course owner only. The card goes to the end of the deck. front is at most 500 characters, back at most 2000.",
+                "description": "Course owner only. The card goes to the end of the deck. front is at most 500 characters, back at most 2000. syncBatches (default true) also adds it to the end of the matching deck in every live batch that has one; syncedCourseIds in the response lists those batches.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3638,7 +3704,7 @@ const docTemplate = `{
         },
         "/flashcard-decks/{id}/tiers": {
             "put": {
-                "description": "Course owner only. Gives all the deck's cards the same tiers at once (free, plus, premium; ultra is always included). Cards tagged free can be studied by users who are not enrolled.",
+                "description": "Course owner only. Gives all the deck's cards the same tiers at once (free, plus, premium; ultra is always included). Cards tagged free can be studied by users who are not enrolled. The cards of the same deck in the other live batches get the same tiers too.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3721,7 +3787,7 @@ const docTemplate = `{
         },
         "/flashcards/{id}": {
             "delete": {
-                "description": "Course owner only.",
+                "description": "Course owner only. The same card in the other live batches is deleted too.",
                 "produces": [
                     "application/json"
                 ],
@@ -3784,7 +3850,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "Course owner only. Changes only the fields that are sent.",
+                "description": "Course owner only. Changes only the fields that are sent. The same card in the other live batches is updated too.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4082,7 +4148,7 @@ const docTemplate = `{
         },
         "/lessons/{id}": {
             "delete": {
-                "description": "Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. Its quizzes are hidden, but students' past attempts are kept.",
+                "description": "Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. Its quizzes are hidden, but students' past attempts are kept. The same chapter in the other live batches is deleted too; files still used by another batch are kept.",
                 "produces": [
                     "application/json"
                 ],
@@ -4151,7 +4217,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "Course owner (instructor or admin) changes only the fields that are sent. Send isPublished to publish or unpublish the lesson at any time.",
+                "description": "Course owner (instructor or admin) changes only the fields that are sent. Send isPublished to publish or unpublish the lesson at any time. The same chapter in the other live batches is updated too.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4234,7 +4300,7 @@ const docTemplate = `{
         },
         "/lessons/{id}/notes": {
             "post": {
-                "description": "Course owner (instructor or admin) uploads a PDF note to a lesson of their course. Max 25 MB. tiers lists who can open it (default plus and premium; ultra always can); free lets users who are not enrolled open it too, even when its lesson is paid.",
+                "description": "Course owner (instructor or admin) uploads a PDF note to a lesson of their course. Max 25 MB. tiers lists who can open it (default plus and premium; ultra always can); free lets users who are not enrolled open it too, even when its lesson is paid. syncBatches (default true; send \"false\" to keep it in this batch only) also adds it to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -4280,6 +4346,12 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "Deprecated: true is the same as tiers=free",
                         "name": "isFree",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Also add to the other live batches (default true)",
+                        "name": "syncBatches",
                         "in": "formData"
                     },
                     {
@@ -4428,7 +4500,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Course owner (instructor or admin) creates a quiz with all its questions and options in one request, on a lesson of their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted).",
+                "description": "Course owner (instructor or admin) creates a quiz with all its questions and options in one request, on a lesson of their course. Each question needs 2 to 10 options with exactly one correct. Questions and options keep the order they are sent in. Published by default. type is mock_test (default: optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches (default true) also adds it to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4574,7 +4646,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Course owner (instructor or admin) starts a video (fileName must end in mp4, mov, mkv or webm; it becomes the title). The browser transcodes the file to HLS itself and uploads the files straight to storage with the returned signed form, which only accepts files under keyPrefix and expires at expiresAt (renew it with POST /videos/{id}/upload). Then call POST /videos/{id}/confirm.",
+                "description": "Course owner (instructor or admin) starts a video (fileName must end in mp4, mov, mkv or webm; it becomes the title). The browser transcodes the file to HLS itself and uploads the files straight to storage with the returned signed form, which only accepts files under keyPrefix and expires at expiresAt (renew it with POST /videos/{id}/upload). Then call POST /videos/{id}/confirm. syncBatches (default true) also adds an offline recording to the matching lesson of every live batch once confirmed; Meet recordings never sync.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5039,7 +5111,7 @@ const docTemplate = `{
         },
         "/notes/{id}": {
             "delete": {
-                "description": "Course owner (instructor or admin) deletes a note of their course. The PDF is removed too.",
+                "description": "Course owner (instructor or admin) deletes a note of their course. The PDF is removed too. The same note in the other live batches is deleted too; the file is kept if another note still uses it.",
                 "produces": [
                     "application/json"
                 ],
@@ -5108,7 +5180,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "Course owner (instructor or admin) edits a note's title, description, or the tiers that can open it (free, plus, premium; ultra always can). Free notes open for users who are not enrolled. Only the fields that are sent change; the PDF itself cannot be replaced.",
+                "description": "Course owner (instructor or admin) edits a note's title, description, or the tiers that can open it (free, plus, premium; ultra always can). Free notes open for users who are not enrolled. Only the fields that are sent change; the PDF itself cannot be replaced. The same note in the other live batches is updated too.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5501,7 +5573,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Course owner (instructor or admin) deletes a quiz. It disappears for everyone, but students' past attempts and scores are kept in the database.",
+                "description": "Course owner (instructor or admin) deletes a quiz. It disappears for everyone, but students' past attempts and scores are kept in the database. The same quiz in the other live batches is deleted too.",
                 "produces": [
                     "application/json"
                 ],
@@ -5564,7 +5636,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "Course owner (instructor or admin) changes only the fields that are sent. timeLimitSec 0 makes the quiz untimed. Sending questions replaces all of them, which is refused once any student has attempted the quiz. Changing type resets timeLimitSec and passPercent to the new type's defaults and, like replacing questions, is refused once any student has attempted the quiz. Returns the quiz with its questions and answers.",
+                "description": "Course owner (instructor or admin) changes only the fields that are sent. timeLimitSec 0 makes the quiz untimed. Sending questions replaces all of them, which is refused once any student has attempted the quiz. Changing type resets timeLimitSec and passPercent to the new type's defaults and, like replacing questions, is refused once any student has attempted the quiz. The same quiz in the other live batches follows the details; new questions are skipped in batches where students already attempted it (listed in skippedCourseIds). Returns the quiz with its questions and answers.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5885,7 +5957,7 @@ const docTemplate = `{
         },
         "/quizzes/{id}/status": {
             "patch": {
-                "description": "Course owner (instructor or admin) publishes a quiz or moves it back to draft. Students only see published quizzes.",
+                "description": "Course owner (instructor or admin) publishes a quiz or moves it back to draft. Students only see published quizzes. The same quiz in the other live batches changes status too.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6199,7 +6271,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "The uploader (who must still own the course) deletes a video. Students' progress on it goes too, and its files are removed from storage. A video that is still processing can't be deleted until it is ready or has failed.",
+                "description": "The uploader (who must still own the course) deletes a video. Students' progress on it goes too, and its files are removed from storage. A video that is still processing can't be deleted until it is ready or has failed. Copies of the video in the other live batches are deleted too; shared files are kept while another copy still uses them.",
                 "produces": [
                     "application/json"
                 ],
@@ -6262,7 +6334,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "The uploader (who must still own the course) changes the title, the description students see under the player, the section (kind: offline or meet) or the tiers that can watch it. Omitted fields are left as they are; an empty description removes it.",
+                "description": "The uploader (who must still own the course) changes the title, the description students see under the player, the section (kind: offline or meet) or the tiers that can watch it. Omitted fields are left as they are; an empty description removes it. Copies of the video in the other live batches follow its title, description and tiers; kind only changes on this video, and moving it to meet unlinks its copies.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6428,7 +6500,7 @@ const docTemplate = `{
         },
         "/videos/{id}/confirm": {
             "post": {
-                "description": "Call once every HLS file is uploaded. Checks the files (playlists, every referenced file present with the right type, nothing outside the video's folder), removes stray files from earlier attempts and makes the video ready. If the check fails the video stays uploading, so it can be uploaded again.",
+                "description": "Call once every HLS file is uploaded. Checks the files (playlists, every referenced file present with the right type, nothing outside the video's folder), removes stray files from earlier attempts and makes the video ready. If the check fails the video stays uploading, so it can be uploaded again. When an offline video was created with syncBatches, ready copies are added to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.",
                 "produces": [
                     "application/json"
                 ],
@@ -6872,6 +6944,10 @@ const docTemplate = `{
                 "status": {
                     "description": "draft or published, defaults to draft",
                     "type": "string"
+                },
+                "syncBatches": {
+                    "description": "defaults to true: also add to the other live batches",
+                    "type": "boolean"
                 }
             }
         },
@@ -6907,6 +6983,10 @@ const docTemplate = `{
                     "description": "deprecated: use tiers",
                     "type": "boolean"
                 },
+                "syncBatches": {
+                    "description": "defaults to true: also add to the other live batches",
+                    "type": "boolean"
+                },
                 "tiers": {
                     "description": "free, plus, premium; defaults to plus and premium; ultra is always included",
                     "type": "array",
@@ -6928,6 +7008,10 @@ const docTemplate = `{
                 },
                 "isPublished": {
                     "description": "defaults to true",
+                    "type": "boolean"
+                },
+                "syncBatches": {
+                    "description": "defaults to true: also add to the other live batches",
                     "type": "boolean"
                 },
                 "title": {
@@ -7004,6 +7088,10 @@ const docTemplate = `{
                 "status": {
                     "description": "draft or published, defaults to published",
                     "type": "string"
+                },
+                "syncBatches": {
+                    "description": "defaults to true: also add to the other live batches",
+                    "type": "boolean"
                 },
                 "tiers": {
                     "description": "free, plus, premium; defaults to plus and premium; ultra is always included",
@@ -7493,6 +7581,10 @@ const docTemplate = `{
                 "kind": {
                     "description": "offline (default) or meet",
                     "type": "string"
+                },
+                "syncBatches": {
+                    "description": "defaults to true for offline videos: also add to the other live batches",
+                    "type": "boolean"
                 },
                 "tiers": {
                     "description": "free, plus, premium; defaults by kind; ultra is always included",
@@ -8144,6 +8236,13 @@ const docTemplate = `{
                 "position": {
                     "type": "integer"
                 },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches a new card was also added to (create response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "tiers": {
                     "description": "tiers that can study the card; ultra is implied",
                     "type": "array",
@@ -8195,6 +8294,13 @@ const docTemplate = `{
                 "status": {
                     "description": "draft or published",
                     "type": "string"
+                },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches a new deck was also added to (create response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -8234,6 +8340,13 @@ const docTemplate = `{
                 },
                 "position": {
                     "type": "integer"
+                },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches a new lesson was also added to (create response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "title": {
                     "type": "string"
@@ -8363,8 +8476,22 @@ const docTemplate = `{
                         "$ref": "#/definitions/models.Question"
                     }
                 },
+                "skippedCourseIds": {
+                    "description": "SkippedCourseIDs lists the batches whose questions were left alone on edit because students there\nalready attempted the quiz (edit response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "status": {
                     "type": "string"
+                },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches a new quiz was also copied to (create response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "tiers": {
                     "description": "tiers that can open the quiz; ultra is implied",
@@ -8438,6 +8565,13 @@ const docTemplate = `{
                 "status": {
                     "type": "string"
                 },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches the video was copied to once ready (confirm response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "tiers": {
                     "description": "Tiers lists the tiers that can stream the video; ultra is implied. IsFree is read-only: free is in Tiers.",
                     "type": "array",
@@ -8483,6 +8617,13 @@ const docTemplate = `{
                 },
                 "sizeBytes": {
                     "type": "integer"
+                },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches a new note was also added to (create response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "tiers": {
                     "description": "Tiers lists the tiers that can open the note; ultra is implied. IsFree is read-only: free is in Tiers.\nA free lesson does not make its notes free.",
@@ -8689,8 +8830,22 @@ const docTemplate = `{
                         "$ref": "#/definitions/models.Question"
                     }
                 },
+                "skippedCourseIds": {
+                    "description": "SkippedCourseIDs lists the batches whose questions were left alone on edit because students there\nalready attempted the quiz (edit response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "status": {
                     "type": "string"
+                },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches a new quiz was also copied to (create response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "tiers": {
                     "description": "tiers that can open the quiz; ultra is implied",
@@ -9419,6 +9574,13 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "syncedCourseIds": {
+                    "description": "SyncedCourseIDs lists the other batches the video was copied to once ready (confirm response only).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "tiers": {
                     "description": "Tiers lists the tiers that can stream the video; ultra is implied. IsFree is read-only: free is in Tiers.",

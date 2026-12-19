@@ -377,6 +377,17 @@ type NewBatchInput struct {
 	Slug  string
 }
 
+// ListLiveBatches returns the other live batches of a course in batch order, for the course owner.
+func (s *CourseService) ListLiveBatches(ctx context.Context, user *models.User, courseID string) ([]models.Course, error) {
+	if !user.CanTeach() {
+		return nil, ErrForbidden
+	}
+	if _, err := s.ownedCourse(ctx, user, courseID); err != nil {
+		return nil, err
+	}
+	return s.courseRepo.ListLiveBatches(ctx, courseID)
+}
+
 // CreateNextBatch lets the course owner (instructor or admin) start the next batch of their course: a
 // draft copy with the same lessons, PDF notes, offline recordings, tests and flashcards, but no Meet
 // recordings and no students. The source course is left as it is; the owner usually makes it private next.

@@ -44,6 +44,11 @@ type Video struct {
 	// (courses/{c}/videos/{v}/source.mp4), the HLS manifest for browser-transcoded ones (.../{v}/hls/manifest.m3u8).
 	OriginalKey string `json:"-"`
 	HLSPrefix   string `json:"-"`
+
+	SyncID      string `json:"-"` // links the same video in the other batches; see batch_sync.go
+	SyncBatches bool   `json:"-"` // create choice: also add this offline video to the other live batches
+	// SyncedCourseIDs lists the other batches the video was copied to once ready (confirm response only).
+	SyncedCourseIDs []string `json:"syncedCourseIds,omitempty"`
 }
 
 // VideoProgress is how far one user got in one video.
@@ -83,7 +88,7 @@ func NewVideoRepository(db *sql.DB) *VideoRepository {
 // videoColumns are the columns scanVideo reads, from videos aliased v.
 const videoColumns = `v.id, COALESCE(v.lesson_id::text, ''), COALESCE(v.course_id::text, ''), v.uploaded_by, v.title, COALESCE(v.description, ''), v.kind, v.tiers, v.is_free,
 		v.status, COALESCE(v.error, ''), COALESCE(v.size_bytes, 0), v.created_at, v.updated_at,
-		v.original_key, COALESCE(v.hls_prefix, '')`
+		v.original_key, COALESCE(v.hls_prefix, ''), v.sync_id, v.sync_batches`
 
 const videoSelect = `SELECT ` + videoColumns + `
 	FROM videos v`
@@ -91,16 +96,16 @@ const videoSelect = `SELECT ` + videoColumns + `
 func scanVideo(row interface{ Scan(...any) error }, v *Video) error {
 	return row.Scan(&v.ID, &v.LessonID, &v.CourseID, &v.UploadedBy, &v.Title, &v.Description, &v.Kind, scanTiers(&v.Tiers), &v.IsFree,
 		&v.Status, &v.Error, &v.SizeBytes, &v.CreatedAt, &v.UpdatedAt,
-		&v.OriginalKey, &v.HLSPrefix)
+		&v.OriginalKey, &v.HLSPrefix, &v.SyncID, &v.SyncBatches)
 }
 
 // Create inserts a video in the 'uploading' state. v.ID must be set by the caller (it is part of the object key).
 func (r *VideoRepository) Create(ctx context.Context, v *Video) error {
-	query := `INSERT INTO videos (id, uploaded_by, course_id, lesson_id, title, description, kind, tiers, original_key)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8::text[], $9)
-		RETURNING status, created_at, updated_at`
-	return r.db.QueryRowContext(ctx, query, v.ID, v.UploadedBy, v.CourseID, v.LessonID, v.Title, v.Description, v.Kind, tiersParam(v.Tiers), v.OriginalKey).
-		Scan(&v.Status, &v.CreatedAt, &v.UpdatedAt)
+	query := `INSERT INTO videos (id, uploaded_by, course_id, lesson_id, title, description, kind, tiers, original_key, sync_batches)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8::text[], $9, $10)
+		RETURNING status, created_at, updated_at, sync_id`
+	return r.db.QueryRowContext(ctx, query, v.ID, v.UploadedBy, v.CourseID, v.LessonID, v.Title, v.Description, v.Kind, tiersParam(v.Tiers), v.OriginalKey, v.SyncBatches).
+		Scan(&v.Status, &v.CreatedAt, &v.UpdatedAt, &v.SyncID)
 }
 
 // Get returns one video, or sql.ErrNoRows.
@@ -148,17 +153,99 @@ func (r *VideoRepository) List(ctx context.Context, f VideoListFilter) ([]Video,
 	return videos, rows.Err()
 }
 
-// UpdateDetails saves a video's title, description, kind and tiers. It returns sql.ErrNoRows if the video does not exist.
-func (r *VideoRepository) UpdateDetails(ctx context.Context, id, title, description, kind string, tiers []string) error {
-	return r.mustAffect(ctx, `UPDATE videos SET title = $2, description = NULLIF($3, ''), kind = $4, tiers = $5::text[] WHERE id = $1`,
-		id, title, description, kind, tiersParam(tiers))
+// UpdateDetails saves a video's title, description, kind and tiers, and the title, description and tiers
+// of its copies in the other live batches (same sync_id). kind only changes on this row; moving a video
+// to meet gives it a fresh sync_id, so its offline copies stay as they are.
+// It returns sql.ErrNoRows if the video does not exist.
+func (r *VideoRepository) UpdateDetails(ctx context.Context, v *Video) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	var syncID, oldKind string
+	err = tx.QueryRowContext(ctx, `SELECT sync_id, kind FROM videos WHERE id = $1`, v.ID).Scan(&syncID, &oldKind)
+	if err != nil {
+		return err
+	}
+
+	// The copies get the new details before the row is unlinked.
+	_, err = tx.ExecContext(ctx, `UPDATE videos SET title = $1, description = NULLIF($2, ''), tiers = $3::text[]
+		WHERE sync_id = $4 AND id <> $5 AND course_id IN (`+liveSiblingBatches("$6")+`)`,
+		v.Title, v.Description, tiersParam(v.Tiers), syncID, v.ID, v.CourseID)
+	if err != nil {
+		return err
+	}
+
+	if v.Kind == VideoKindMeet && oldKind != VideoKindMeet {
+		// A Meet recording belongs to this batch only and never syncs.
+		_, err = tx.ExecContext(ctx, `UPDATE videos SET title = $2, description = NULLIF($3, ''), kind = $4,
+				tiers = $5::text[], sync_id = gen_random_uuid() WHERE id = $1`,
+			v.ID, v.Title, v.Description, v.Kind, tiersParam(v.Tiers))
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE videos SET title = $2, description = NULLIF($3, ''), kind = $4, tiers = $5::text[]
+			WHERE id = $1`, v.ID, v.Title, v.Description, v.Kind, tiersParam(v.Tiers))
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// PublishUpload marks a video whose HLS files the browser has uploaded as ready to stream. It returns
-// sql.ErrNoRows if the video is missing or no longer 'uploading', so only one confirm can win.
-func (r *VideoRepository) PublishUpload(ctx context.Context, id, hlsPrefix string, sizeBytes int64) error {
-	return r.mustAffect(ctx, `UPDATE videos SET status = 'ready', hls_prefix = $2, size_bytes = $3, error = NULL
-		WHERE id = $1 AND status = 'uploading'`, id, hlsPrefix, sizeBytes)
+// PublishUpload marks a video whose HLS files the browser has uploaded as ready to stream. When the
+// video was created with syncBatches and is an offline recording, ready copies are added to the matching
+// lesson of every live sibling batch (same stored files). It returns the course ids of the batches that
+// got a copy. It returns sql.ErrNoRows if the video is missing or no longer 'uploading', so only one
+// confirm can win.
+func (r *VideoRepository) PublishUpload(ctx context.Context, id, hlsPrefix string, sizeBytes int64) (syncedCourseIDs []string, err error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Rollback does nothing if Commit already succeeded.
+	defer tx.Rollback()
+
+	// FOR UPDATE makes two concurrent confirms wait for each other; the second one sees 'ready'.
+	var v Video
+	err = scanVideo(tx.QueryRowContext(ctx, videoSelect+` WHERE v.id = $1 FOR UPDATE`, id), &v)
+	if err != nil {
+		return nil, err
+	}
+	if v.Status != "uploading" {
+		return nil, sql.ErrNoRows
+	}
+
+	_, err = tx.ExecContext(ctx, `UPDATE videos SET status = 'ready', hls_prefix = $2, size_bytes = $3, error = NULL
+		WHERE id = $1`, id, hlsPrefix, sizeBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	if v.SyncBatches && v.Kind == VideoKindOffline && v.LessonID != "" {
+		rows, err := tx.QueryContext(ctx, `INSERT INTO videos (uploaded_by, course_id, lesson_id, title, description, kind, tiers,
+				original_key, hls_prefix, duration_sec, size_bytes, status, sync_id)
+			SELECT src.uploaded_by, sib.id, l.id, src.title, src.description, src.kind, src.tiers,
+			       src.original_key, src.hls_prefix, src.duration_sec, src.size_bytes, 'ready', src.sync_id
+			FROM videos src
+			JOIN (`+liveSiblingBatches("(SELECT course_id FROM videos WHERE id = $1)")+`) sib ON true
+			JOIN lessons l ON l.course_id = sib.id AND l.deleted_at IS NULL
+			  AND l.sync_id = (SELECT sync_id FROM lessons WHERE id = src.lesson_id)
+			WHERE src.id = $1
+			RETURNING course_id`, id)
+		if err != nil {
+			return nil, err
+		}
+		if syncedCourseIDs, err = scanCourseIDs(rows); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return syncedCourseIDs, nil
 }
 
 // TouchUpload records that the browser is still uploading a video (it bumps updated_at), so the
@@ -232,6 +319,29 @@ func (r *VideoRepository) ListProcessing(ctx context.Context) ([]Video, error) {
 		videos = append(videos, v)
 	}
 	return videos, rows.Err()
+}
+
+// LinkedVideoIDs returns the video and its copies in the other live batches (same sync_id), so the
+// caller can delete all of them.
+func (r *VideoRepository) LinkedVideoIDs(ctx context.Context, videoID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM videos
+		WHERE id = $1 OR (sync_id = (SELECT sync_id FROM videos WHERE id = $1)
+		                   AND course_id IN (`+liveSiblingBatches("(SELECT course_id FROM videos WHERE id = $1)")+`))`,
+		videoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // Delete removes a video row; its progress and shares go with it (ON DELETE CASCADE). It returns sql.ErrNoRows
