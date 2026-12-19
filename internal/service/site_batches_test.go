@@ -45,6 +45,10 @@ func TestNormalizeSiteBatch(t *testing.T) {
 		"zone outside Canada":   func(b *models.SiteBatch) { b.Timezone = "Europe/London" },
 		"negative fee":          func(b *models.SiteBatch) { b.CoachingFee = ptr(-1.0) },
 		"unknown status":        func(b *models.SiteBatch) { b.Status = "full" },
+		"open without time":     func(b *models.SiteBatch) { b.StartTime = nil; b.EndTime = nil; b.ShowSchedule = false },
+		"open without days":     func(b *models.SiteBatch) { b.DaysOfWeek = nil; b.ShowSchedule = false },
+		"PT start too late":     func(b *models.SiteBatch) { b.StartTime = ptr("21:00"); b.EndTime = ptr("22:00") },
+		"PT end too late":       func(b *models.SiteBatch) { b.EndTime = ptr("21:30") },
 		"first date not start":  func(b *models.SiteBatch) { b.NumberOfSessions = 1; b.SessionDates = []string{"2027-01-03"} },
 	}
 	for name, change := range bad {

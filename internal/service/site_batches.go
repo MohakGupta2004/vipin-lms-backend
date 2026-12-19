@@ -184,6 +184,10 @@ func normalizeSiteBatch(b *models.SiteBatch) error {
 		return invalid("status must be interest, open or closed")
 	case b.Status == "open" && b.StartDate == nil:
 		return invalid("registration can open only once the start date is confirmed")
+	case b.Status == "open" && (len(b.DaysOfWeek) == 0 || b.StartTime == nil || b.EndTime == nil):
+		return invalid("registration open needs class days and a start and end time")
+	case b.Timezone == "America/Vancouver" && b.StartTime != nil && b.EndTime != nil && (*b.StartTime >= "21:00" || *b.EndTime > "21:00"):
+		return invalid("Pacific class time must start before 21:00 and end by 21:00, so the Eastern time stays on the same day")
 	}
 
 	// Days in week order, each once.
