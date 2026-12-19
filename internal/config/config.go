@@ -30,6 +30,10 @@ type EnvConfig struct {
 	EmailFrom          string        `env:"EMAIL_FROM"`         // sender address; the display name is set by the email package
 	EmailRatePerSecond int           `env:"EMAIL_RATE_PER_SEC"` // cap on Resend API calls per second (Resend's default limit is 2)
 	TrustProxy         bool          `env:"TRUST_PROXY"`        // read the client IP from X-Forwarded-For; only behind a proxy that sets it
+	// The public website's /api/revalidate and its shared secret. Both empty = the website is not told about
+	// batch and banner edits and picks them up within an hour.
+	WebsiteRevalidateURL    string `env:"WEBSITE_REVALIDATE_URL"`
+	WebsiteRevalidateSecret string `env:"WEBSITE_REVALIDATE_SECRET"`
 }
 
 func MustLoad() EnvConfig {
@@ -107,6 +111,14 @@ func MustLoad() EnvConfig {
 		}
 	}
 	cfg.TrustProxy = strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true")
+	cfg.WebsiteRevalidateURL = strings.TrimSpace(os.Getenv("WEBSITE_REVALIDATE_URL"))
+	cfg.WebsiteRevalidateSecret = strings.TrimSpace(os.Getenv("WEBSITE_REVALIDATE_SECRET"))
+	if cfg.WebsiteRevalidateURL != "" && !strings.HasPrefix(cfg.WebsiteRevalidateURL, "https://") && !strings.HasPrefix(cfg.WebsiteRevalidateURL, "http://localhost") {
+		log.Fatal("WEBSITE_REVALIDATE_URL must be an https:// address")
+	}
+	if cfg.WebsiteRevalidateURL != "" && len(cfg.WebsiteRevalidateSecret) < 16 {
+		log.Fatal("WEBSITE_REVALIDATE_SECRET must be at least 16 characters when WEBSITE_REVALIDATE_URL is set")
+	}
 	if cfg.DBUrl == "" {
 		log.Fatal("DATABASE_URL is not set in the environment variables")
 	}
