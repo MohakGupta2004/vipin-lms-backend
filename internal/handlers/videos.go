@@ -27,6 +27,7 @@ type requestVideoUploadBody struct {
 	Kind        string   `json:"kind"`        // offline (default) or meet
 	Tiers       []string `json:"tiers"`       // free, plus, premium; defaults by kind; ultra is always included
 	IsFree      bool     `json:"isFree"`      // deprecated: true is the same as tiers [free]
+	SyncBatches *bool    `json:"syncBatches"` // defaults to true for offline videos: also add to the other live batches
 }
 
 // updateVideoBody holds the video fields to change; omitted fields stay as they are.
@@ -71,7 +72,7 @@ type VideoResponse struct {
 // RequestVideoUpload godoc
 //
 //	@Summary		Start a video upload on a lesson
-//	@Description	Course owner (instructor or admin) starts a video (fileName must end in mp4, mov, mkv or webm; it becomes the title). The browser transcodes the file to HLS itself and uploads the files straight to storage with the returned signed form, which only accepts files under keyPrefix and expires at expiresAt (renew it with POST /videos/{id}/upload). Then call POST /videos/{id}/confirm.
+//	@Description	Course owner (instructor or admin) starts a video (fileName must end in mp4, mov, mkv or webm; it becomes the title). The browser transcodes the file to HLS itself and uploads the files straight to storage with the returned signed form, which only accepts files under keyPrefix and expires at expiresAt (renew it with POST /videos/{id}/upload). Then call POST /videos/{id}/confirm. syncBatches (default true) also adds an offline recording to the matching lesson of every live batch once confirmed; Meet recordings never sync.
 //	@Tags			videos
 //	@Accept			json
 //	@Produce		json
@@ -105,7 +106,7 @@ func (h *VideoHandler) RequestUpload(w http.ResponseWriter, r *http.Request) {
 	if tiers == nil && body.IsFree {
 		tiers = []string{"free"}
 	}
-	up, err := h.videoService.RequestUpload(r.Context(), user, r.PathValue("id"), body.FileName, body.Description, body.Kind, tiers)
+	up, err := h.videoService.RequestUpload(r.Context(), user, r.PathValue("id"), body.FileName, body.Description, body.Kind, tiers, syncBatchesOn(body.SyncBatches))
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -146,7 +147,7 @@ func (h *VideoHandler) RenewUpload(w http.ResponseWriter, r *http.Request) {
 // ConfirmVideoUpload godoc
 //
 //	@Summary		Confirm a video upload
-//	@Description	Call once every HLS file is uploaded. Checks the files (playlists, every referenced file present with the right type, nothing outside the video's folder), removes stray files from earlier attempts and makes the video ready. If the check fails the video stays uploading, so it can be uploaded again.
+//	@Description	Call once every HLS file is uploaded. Checks the files (playlists, every referenced file present with the right type, nothing outside the video's folder), removes stray files from earlier attempts and makes the video ready. If the check fails the video stays uploading, so it can be uploaded again. When an offline video was created with syncBatches, ready copies are added to the matching lesson of the other live batches; syncedCourseIds in the response lists those batches.
 //	@Tags			videos
 //	@Produce		json
 //	@Param			id	path		string										true	"Video ID"
@@ -203,7 +204,7 @@ func (h *VideoHandler) GetVideo(w http.ResponseWriter, r *http.Request) {
 // DeleteVideo godoc
 //
 //	@Summary		Delete a video
-//	@Description	The uploader (who must still own the course) deletes a video. Students' progress on it goes too, and its files are removed from storage. A video that is still processing can't be deleted until it is ready or has failed.
+//	@Description	The uploader (who must still own the course) deletes a video. Students' progress on it goes too, and its files are removed from storage. A video that is still processing can't be deleted until it is ready or has failed. Copies of the video in the other live batches are deleted too; shared files are kept while another copy still uses them.
 //	@Tags			videos
 //	@Produce		json
 //	@Param			id	path		string				true	"Video ID"
@@ -231,7 +232,7 @@ func (h *VideoHandler) DeleteVideo(w http.ResponseWriter, r *http.Request) {
 // UpdateVideo godoc
 //
 //	@Summary		Edit a video's details, section and access
-//	@Description	The uploader (who must still own the course) changes the title, the description students see under the player, the section (kind: offline or meet) or the tiers that can watch it. Omitted fields are left as they are; an empty description removes it.
+//	@Description	The uploader (who must still own the course) changes the title, the description students see under the player, the section (kind: offline or meet) or the tiers that can watch it. Omitted fields are left as they are; an empty description removes it. Copies of the video in the other live batches follow its title, description and tiers; kind only changes on this video, and moving it to meet unlinks its copies.
 //	@Tags			videos
 //	@Accept			json
 //	@Produce		json

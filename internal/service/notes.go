@@ -45,8 +45,9 @@ func NewNoteService(noteRepo *models.NoteRepository, lessonRepo *models.LessonRe
 }
 
 // UploadNote lets the course owner (instructor or admin) share a PDF on a lesson of their course.
-// tiers lists who can open it (nil = the default, plus and premium; ultra always can).
-func (s *NoteService) UploadNote(ctx context.Context, user *models.User, lessonID, title, description, fileName string, tiers []string, file io.Reader) (*models.Note, error) {
+// tiers lists who can open it (nil = the default, plus and premium; ultra always can). When syncBatches
+// is set, a copy is added to the matching lesson of every live sibling batch.
+func (s *NoteService) UploadNote(ctx context.Context, user *models.User, lessonID, title, description, fileName string, tiers []string, syncBatches bool, file io.Reader) (*models.Note, error) {
 	if !user.CanTeach() {
 		return nil, ErrForbidden
 	}
@@ -102,7 +103,7 @@ func (s *NoteService) UploadNote(ctx context.Context, user *models.User, lessonI
 		UploaderName: user.FirstName + " " + user.LastName,
 		ObjectKey:    uploaded.Object,
 	}
-	if err := s.noteRepo.Create(ctx, note); err != nil {
+	if err := s.noteRepo.Create(ctx, note, syncBatches); err != nil {
 		// Do not leave an orphan file behind. Use a fresh context: the request may be cancelled.
 		s.deleteObject(uploaded.Object)
 		return nil, err
@@ -261,14 +262,20 @@ func (s *NoteService) DeleteNote(ctx context.Context, user *models.User, noteID 
 		return err
 	}
 
-	objectKey, err := s.noteRepo.Delete(ctx, noteID)
+	objectKeys, err := s.noteRepo.Delete(ctx, noteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoteNotFound
 	}
 	if err != nil {
 		return err
 	}
-	deleteUnusedPDF(ctx, s.noteRepo, s.store, objectKey)
+	seen := map[string]bool{}
+	for _, objectKey := range objectKeys {
+		if !seen[objectKey] {
+			seen[objectKey] = true
+			deleteUnusedPDF(ctx, s.noteRepo, s.store, objectKey)
+		}
+	}
 	return nil
 }
 

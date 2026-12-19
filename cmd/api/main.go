@@ -205,6 +205,7 @@ func main() {
 	mux.Handle("PATCH /api/v1/courses/{id}/status", authMiddleware.RequireAuth(http.HandlerFunc(courseHandler.UpdateCourseStatus)))
 	mux.Handle("PATCH /api/v1/courses/{id}/visibility", authMiddleware.RequireAuth(http.HandlerFunc(courseHandler.UpdateCourseVisibility)))
 	mux.Handle("POST /api/v1/courses/{id}/batches", authMiddleware.RequireAuth(http.HandlerFunc(courseHandler.CreateBatch)))
+	mux.Handle("GET /api/v1/courses/{id}/batches", authMiddleware.RequireAuth(http.HandlerFunc(courseHandler.ListLiveBatches)))
 	mux.Handle("GET /api/v1/me/courses", authMiddleware.RequireAuth(http.HandlerFunc(courseHandler.ListMyCourses)))
 	mux.Handle("GET /api/v1/me/videos", authMiddleware.RequireAuth(http.HandlerFunc(learningHandler.ListMyVideos)))
 	mux.Handle("GET /api/v1/me/quizzes", authMiddleware.RequireAuth(http.HandlerFunc(learningHandler.ListMyQuizzes)))

@@ -29,15 +29,17 @@ var (
 
 // CreateDeckInput is what an instructor sends to create a deck. A nil LessonID makes the course-wide deck.
 type CreateDeckInput struct {
-	LessonID *string
-	Status   string // "" = draft
+	LessonID    *string
+	Status      string // "" = draft
+	SyncBatches bool   // also add the deck to the other live batches
 }
 
 type CreateCardInput struct {
-	Front  string
-	Back   string
-	Tiers  []string // nil = plus and premium; ultra is always included
-	IsFree bool     // deprecated: true is the same as tiers [free]
+	Front       string
+	Back        string
+	Tiers       []string // nil = plus and premium; ultra is always included
+	IsFree      bool     // deprecated: true is the same as tiers [free]
+	SyncBatches bool     // also add the card to the other live batches
 }
 
 // UpdateCardInput holds the card fields to change. Nil fields are left as they are.
@@ -146,14 +148,19 @@ func (s *FlashcardService) CreateDeck(ctx context.Context, user *models.User, co
 		}
 	}
 
-	id, err := s.repo.CreateDeck(ctx, courseID, in.LessonID, user.ID, in.Status)
+	id, synced, err := s.repo.CreateDeck(ctx, courseID, in.LessonID, user.ID, in.Status, in.SyncBatches)
 	if isUniqueViolation(err) {
 		return nil, ErrDeckExists
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.GetDeck(ctx, id, user.ID)
+	deck, err := s.repo.GetDeck(ctx, id, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	deck.SyncedCourseIDs = synced
+	return deck, nil
 }
 
 // authorizeDeck loads a deck the user may see: the course owner sees every deck, anyone else only a
@@ -297,7 +304,7 @@ func (s *FlashcardService) CreateCard(ctx context.Context, user *models.User, de
 		return nil, err
 	}
 	card := &models.Flashcard{DeckID: deck.ID, CourseID: deck.CourseID, Front: in.Front, Back: in.Back, Tiers: tiers}
-	if err := s.repo.CreateCard(ctx, card, user.ID); err != nil {
+	if err := s.repo.CreateCard(ctx, card, user.ID, in.SyncBatches); err != nil {
 		return nil, err
 	}
 	return card, nil

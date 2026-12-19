@@ -16,6 +16,7 @@ type CreateLessonRequest struct {
 	Content     string `json:"content"` // short description of the chapter
 	IsFree      bool   `json:"isFree"`
 	IsPublished *bool  `json:"isPublished"` // defaults to true
+	SyncBatches *bool  `json:"syncBatches"` // defaults to true: also add to the other live batches
 }
 
 // UpdateLessonRequest changes only the fields that are sent.
@@ -39,7 +40,7 @@ func NewLessonHandler(lessonService *service.LessonService) *LessonHandler {
 // CreateLesson godoc
 //
 //	@Summary		Create a lesson (chapter)
-//	@Description	Course owner (instructor or admin) adds a lesson to their course. A lesson is a chapter: add as many PDF notes to it as needed with POST /lessons/{id}/notes. It goes at the end of the course and is published by default.
+//	@Description	Course owner (instructor or admin) adds a lesson to their course. A lesson is a chapter: add as many PDF notes to it as needed with POST /lessons/{id}/notes. It goes at the end of the course and is published by default. syncBatches (default true) also adds it to the other live batches of the course; syncedCourseIds in the response lists those batches.
 //	@Tags			lessons
 //	@Accept			json
 //	@Produce		json
@@ -75,6 +76,7 @@ func (h *LessonHandler) CreateLesson(w http.ResponseWriter, r *http.Request) {
 		Content:     req.Content,
 		IsFree:      req.IsFree,
 		IsPublished: isPublished,
+		SyncBatches: syncBatchesOn(req.SyncBatches),
 	})
 	if err != nil {
 		writeServiceError(w, err)
@@ -114,7 +116,7 @@ func (h *LessonHandler) ListLessons(w http.ResponseWriter, r *http.Request) {
 // UpdateLesson godoc
 //
 //	@Summary		Edit a lesson
-//	@Description	Course owner (instructor or admin) changes only the fields that are sent. Send isPublished to publish or unpublish the lesson at any time.
+//	@Description	Course owner (instructor or admin) changes only the fields that are sent. Send isPublished to publish or unpublish the lesson at any time. The same chapter in the other live batches is updated too.
 //	@Tags			lessons
 //	@Accept			json
 //	@Produce		json
@@ -157,7 +159,7 @@ func (h *LessonHandler) UpdateLesson(w http.ResponseWriter, r *http.Request) {
 // DeleteLesson godoc
 //
 //	@Summary		Delete a lesson
-//	@Description	Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. Its quizzes are hidden, but students' past attempts are kept.
+//	@Description	Course owner (instructor or admin) deletes a lesson. Its notes and their PDF files are removed. Its quizzes are hidden, but students' past attempts are kept. The same chapter in the other live batches is deleted too; files still used by another batch are kept.
 //	@Tags			lessons
 //	@Produce		json
 //	@Param			id	path		string							true	"Lesson ID"

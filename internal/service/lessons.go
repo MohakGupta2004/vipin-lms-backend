@@ -39,6 +39,7 @@ type CreateLessonInput struct {
 	Content     string
 	IsFree      bool
 	IsPublished bool
+	SyncBatches bool // also add the lesson to the other live batches
 }
 
 // UpdateLessonInput holds the lesson fields to change. Nil fields are left as they are.
@@ -127,7 +128,7 @@ func (s *LessonService) CreateLesson(ctx context.Context, user *models.User, cou
 		IsFree:      in.IsFree,
 		IsPublished: in.IsPublished,
 	}
-	if err := s.lessonRepo.CreateLesson(ctx, lesson); err != nil {
+	if err := s.lessonRepo.CreateLesson(ctx, lesson, in.SyncBatches); err != nil {
 		return nil, err
 	}
 	return lesson, nil
@@ -201,27 +202,49 @@ func (s *LessonService) UpdateLesson(ctx context.Context, user *models.User, les
 // DeleteLesson lets the course owner (instructor or admin) delete a lesson. Its notes and videos and their
 // files are removed (files another batch still uses are kept); its quizzes are hidden but students' attempts are kept.
 func (s *LessonService) DeleteLesson(ctx context.Context, user *models.User, lessonID string) error {
-	if _, err := s.ownedLesson(ctx, user, lessonID); err != nil {
+	lesson, err := s.ownedLesson(ctx, user, lessonID)
+	if err != nil {
+		return err
+	}
+	lessonIDs, err := s.lessonRepo.LinkedLessonIDs(ctx, lesson.ID)
+	if err != nil {
 		return err
 	}
 
 	// Deleting the note rows while storage is off would leave their files behind forever.
 	if !s.store.Enabled() {
-		hasFiles, err := s.lessonRepo.HasNoteFiles(ctx, lessonID)
-		if err != nil {
-			return err
-		}
-		if hasFiles {
-			return ErrStorageDisabled
+		for _, id := range lessonIDs {
+			hasFiles, err := s.lessonRepo.HasNoteFiles(ctx, id)
+			if err != nil {
+				return err
+			}
+			if hasFiles {
+				return ErrStorageDisabled
+			}
 		}
 	}
 
-	objectKeys, err := s.lessonRepo.DeleteLesson(ctx, lessonID, videoResweepAfter())
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrLessonNotFound
-	}
-	if err != nil {
-		return err
+	// The same chapter in the other live batches goes with this one. Sibling copies share their PDF
+	// files, so each file is checked after every lesson row is gone.
+	objectKeys := []string{}
+	seenKeys := map[string]bool{}
+	for _, id := range lessonIDs {
+		keys, err := s.lessonRepo.DeleteLesson(ctx, id, videoResweepAfter())
+		if errors.Is(err, sql.ErrNoRows) {
+			if id == lesson.ID {
+				return ErrLessonNotFound
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			if !seenKeys[key] {
+				seenKeys[key] = true
+				objectKeys = append(objectKeys, key)
+			}
+		}
 	}
 	s.videoFiles.StartFileCleanup()
 	for _, key := range objectKeys {

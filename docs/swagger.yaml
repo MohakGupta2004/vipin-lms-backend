@@ -38,6 +38,9 @@ definitions:
       status:
         description: draft or published, defaults to draft
         type: string
+      syncBatches:
+        description: 'defaults to true: also add to the other live batches'
+        type: boolean
     type: object
   handlers.CreateEnrollmentRequest:
     properties:
@@ -61,6 +64,9 @@ definitions:
       isFree:
         description: 'deprecated: use tiers'
         type: boolean
+      syncBatches:
+        description: 'defaults to true: also add to the other live batches'
+        type: boolean
       tiers:
         description: free, plus, premium; defaults to plus and premium; ultra is always
           included
@@ -77,6 +83,9 @@ definitions:
         type: boolean
       isPublished:
         description: defaults to true
+        type: boolean
+      syncBatches:
+        description: 'defaults to true: also add to the other live batches'
         type: boolean
       title:
         type: string
@@ -129,6 +138,9 @@ definitions:
       status:
         description: draft or published, defaults to published
         type: string
+      syncBatches:
+        description: 'defaults to true: also add to the other live batches'
+        type: boolean
       tiers:
         description: free, plus, premium; defaults to plus and premium; ultra is always
           included
@@ -462,6 +474,10 @@ definitions:
       kind:
         description: offline (default) or meet
         type: string
+      syncBatches:
+        description: 'defaults to true for offline videos: also add to the other live
+          batches'
+        type: boolean
       tiers:
         description: free, plus, premium; defaults by kind; ultra is always included
         items:
@@ -918,6 +934,12 @@ definitions:
         type: integer
       position:
         type: integer
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches a new card was also added
+          to (create response only).
+        items:
+          type: string
+        type: array
       tiers:
         description: tiers that can study the card; ultra is implied
         items:
@@ -956,6 +978,12 @@ definitions:
       status:
         description: draft or published
         type: string
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches a new deck was also added
+          to (create response only).
+        items:
+          type: string
+        type: array
     type: object
   models.Lesson:
     properties:
@@ -984,6 +1012,12 @@ definitions:
         type: array
       position:
         type: integer
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches a new lesson was also
+          added to (create response only).
+        items:
+          type: string
+        type: array
       title:
         type: string
     type: object
@@ -1073,8 +1107,21 @@ definitions:
         items:
           $ref: '#/definitions/models.Question'
         type: array
+      skippedCourseIds:
+        description: |-
+          SkippedCourseIDs lists the batches whose questions were left alone on edit because students there
+          already attempted the quiz (edit response only).
+        items:
+          type: string
+        type: array
       status:
         type: string
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches a new quiz was also copied
+          to (create response only).
+        items:
+          type: string
+        type: array
       tiers:
         description: tiers that can open the quiz; ultra is implied
         items:
@@ -1126,6 +1173,12 @@ definitions:
         type: integer
       status:
         type: string
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches the video was copied
+          to once ready (confirm response only).
+        items:
+          type: string
+        type: array
       tiers:
         description: 'Tiers lists the tiers that can stream the video; ultra is implied.
           IsFree is read-only: free is in Tiers.'
@@ -1159,6 +1212,12 @@ definitions:
         type: boolean
       sizeBytes:
         type: integer
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches a new note was also added
+          to (create response only).
+        items:
+          type: string
+        type: array
       tiers:
         description: |-
           Tiers lists the tiers that can open the note; ultra is implied. IsFree is read-only: free is in Tiers.
@@ -1299,8 +1358,21 @@ definitions:
         items:
           $ref: '#/definitions/models.Question'
         type: array
+      skippedCourseIds:
+        description: |-
+          SkippedCourseIDs lists the batches whose questions were left alone on edit because students there
+          already attempted the quiz (edit response only).
+        items:
+          type: string
+        type: array
       status:
         type: string
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches a new quiz was also copied
+          to (create response only).
+        items:
+          type: string
+        type: array
       tiers:
         description: tiers that can open the quiz; ultra is implied
         items:
@@ -1801,6 +1873,12 @@ definitions:
         type: integer
       status:
         type: string
+      syncedCourseIds:
+        description: SyncedCourseIDs lists the other batches the video was copied
+          to once ready (confirm response only).
+        items:
+          type: string
+        type: array
       tiers:
         description: 'Tiers lists the tiers that can stream the video; ultra is implied.
           IsFree is read-only: free is in Tiers.'
@@ -3074,6 +3152,50 @@ paths:
       tags:
       - courses
   /courses/{id}/batches:
+    get:
+      description: Course owner only. Returns the other batches of the same course
+        (same batch group and instructor) that are not deleted and not archived, in
+        batch order. Draft, published and private batches are included; the course
+        itself is left out.
+      parameters:
+      - description: Course ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Live sibling batches
+          schema:
+            allOf:
+            - $ref: '#/definitions/utils.JSONResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/models.Course'
+                  type: array
+              type: object
+        "401":
+          description: Not logged in
+          schema:
+            $ref: '#/definitions/utils.JSONResponse'
+        "403":
+          description: Not an instructor or admin
+          schema:
+            $ref: '#/definitions/utils.JSONResponse'
+        "404":
+          description: Course not found, or not owned by this user
+          schema:
+            $ref: '#/definitions/utils.JSONResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/utils.JSONResponse'
+      summary: List the other live batches of a course
+      tags:
+      - courses
     post:
       consumes:
       - application/json
@@ -3178,7 +3300,9 @@ paths:
       - application/json
       description: 'Course owner creates the deck of a lesson, or the course-wide
         deck when lessonId is omitted. A draft by default. One deck per lesson: 409
-        if it exists.'
+        if it exists. syncBatches (default true) also adds it to the matching lesson
+        (or course-wide deck) of the other live batches that has none yet; syncedCourseIds
+        in the response lists those batches.'
       parameters:
       - description: Course ID
         in: path
@@ -3281,7 +3405,9 @@ paths:
       - application/json
       description: 'Course owner (instructor or admin) adds a lesson to their course.
         A lesson is a chapter: add as many PDF notes to it as needed with POST /lessons/{id}/notes.
-        It goes at the end of the course and is published by default.'
+        It goes at the end of the course and is published by default. syncBatches
+        (default true) also adds it to the other live batches of the course; syncedCourseIds
+        in the response lists those batches.'
       parameters:
       - description: Course ID
         in: path
@@ -3964,7 +4090,8 @@ paths:
       - exams
   /flashcard-decks/{id}:
     delete:
-      description: Course owner only. Soft-deletes the deck and all its cards.
+      description: Course owner only. Soft-deletes the deck and all its cards, including
+        its copies in the other live batches.
       parameters:
       - description: Deck ID
         in: path
@@ -4005,7 +4132,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Course owner only. Students only see published decks.
+      description: Course owner only. Students only see published decks. The same
+        deck in the other live batches changes status too.
       parameters:
       - description: Deck ID
         in: path
@@ -4096,7 +4224,9 @@ paths:
       consumes:
       - application/json
       description: Course owner only. The card goes to the end of the deck. front
-        is at most 500 characters, back at most 2000.
+        is at most 500 characters, back at most 2000. syncBatches (default true) also
+        adds it to the end of the matching deck in every live batch that has one;
+        syncedCourseIds in the response lists those batches.
       parameters:
       - description: Deck ID
         in: path
@@ -4251,7 +4381,8 @@ paths:
       - application/json
       description: Course owner only. Gives all the deck's cards the same tiers at
         once (free, plus, premium; ultra is always included). Cards tagged free can
-        be studied by users who are not enrolled.
+        be studied by users who are not enrolled. The cards of the same deck in the
+        other live batches get the same tiers too.
       parameters:
       - description: Deck ID
         in: path
@@ -4301,7 +4432,8 @@ paths:
       - flashcards
   /flashcards/{id}:
     delete:
-      description: Course owner only.
+      description: Course owner only. The same card in the other live batches is deleted
+        too.
       parameters:
       - description: Card ID
         in: path
@@ -4342,7 +4474,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Course owner only. Changes only the fields that are sent.
+      description: Course owner only. Changes only the fields that are sent. The same
+        card in the other live batches is updated too.
       parameters:
       - description: Card ID
         in: path
@@ -4536,7 +4669,8 @@ paths:
     delete:
       description: Course owner (instructor or admin) deletes a lesson. Its notes
         and their PDF files are removed. Its quizzes are hidden, but students' past
-        attempts are kept.
+        attempts are kept. The same chapter in the other live batches is deleted too;
+        files still used by another batch are kept.
       parameters:
       - description: Lesson ID
         in: path
@@ -4583,6 +4717,7 @@ paths:
       - application/json
       description: Course owner (instructor or admin) changes only the fields that
         are sent. Send isPublished to publish or unpublish the lesson at any time.
+        The same chapter in the other live batches is updated too.
       parameters:
       - description: Lesson ID
         in: path
@@ -4637,7 +4772,9 @@ paths:
       description: Course owner (instructor or admin) uploads a PDF note to a lesson
         of their course. Max 25 MB. tiers lists who can open it (default plus and
         premium; ultra always can); free lets users who are not enrolled open it too,
-        even when its lesson is paid.
+        even when its lesson is paid. syncBatches (default true; send "false" to keep
+        it in this batch only) also adds it to the matching lesson of the other live
+        batches; syncedCourseIds in the response lists those batches.
       parameters:
       - description: Lesson ID
         in: path
@@ -4664,6 +4801,10 @@ paths:
       - description: 'Deprecated: true is the same as tiers=free'
         in: formData
         name: isFree
+        type: boolean
+      - description: Also add to the other live batches (default true)
+        in: formData
+        name: syncBatches
         type: boolean
       - description: PDF file
         in: formData
@@ -4771,7 +4912,9 @@ paths:
         needs 2 to 10 options with exactly one correct. Questions and options keep
         the order they are sent in. Published by default. type is mock_test (default:
         optional timeLimitSec, passPercent defaults to 70, graded with marks) or practice
-        (untimed, no marks; timeLimitSec and passPercent must be omitted).'
+        (untimed, no marks; timeLimitSec and passPercent must be omitted). syncBatches
+        (default true) also adds it to the matching lesson of the other live batches;
+        syncedCourseIds in the response lists those batches.'
       parameters:
       - description: Lesson ID
         in: path
@@ -4869,6 +5012,8 @@ paths:
         the file to HLS itself and uploads the files straight to storage with the
         returned signed form, which only accepts files under keyPrefix and expires
         at expiresAt (renew it with POST /videos/{id}/upload). Then call POST /videos/{id}/confirm.
+        syncBatches (default true) also adds an offline recording to the matching
+        lesson of every live batch once confirmed; Meet recordings never sync.
       parameters:
       - description: Lesson ID
         in: path
@@ -5169,7 +5314,8 @@ paths:
   /notes/{id}:
     delete:
       description: Course owner (instructor or admin) deletes a note of their course.
-        The PDF is removed too.
+        The PDF is removed too. The same note in the other live batches is deleted
+        too; the file is kept if another note still uses it.
       parameters:
       - description: Note ID
         in: path
@@ -5217,7 +5363,8 @@ paths:
       description: Course owner (instructor or admin) edits a note's title, description,
         or the tiers that can open it (free, plus, premium; ultra always can). Free
         notes open for users who are not enrolled. Only the fields that are sent change;
-        the PDF itself cannot be replaced.
+        the PDF itself cannot be replaced. The same note in the other live batches
+        is updated too.
       parameters:
       - description: Note ID
         in: path
@@ -5436,6 +5583,7 @@ paths:
     delete:
       description: Course owner (instructor or admin) deletes a quiz. It disappears
         for everyone, but students' past attempts and scores are kept in the database.
+        The same quiz in the other live batches is deleted too.
       parameters:
       - description: Quiz ID
         in: path
@@ -5516,8 +5664,10 @@ paths:
         are sent. timeLimitSec 0 makes the quiz untimed. Sending questions replaces
         all of them, which is refused once any student has attempted the quiz. Changing
         type resets timeLimitSec and passPercent to the new type's defaults and, like
-        replacing questions, is refused once any student has attempted the quiz. Returns
-        the quiz with its questions and answers.
+        replacing questions, is refused once any student has attempted the quiz. The
+        same quiz in the other live batches follows the details; new questions are
+        skipped in batches where students already attempted it (listed in skippedCourseIds).
+        Returns the quiz with its questions and answers.
       parameters:
       - description: Quiz ID
         in: path
@@ -5732,7 +5882,8 @@ paths:
       consumes:
       - application/json
       description: Course owner (instructor or admin) publishes a quiz or moves it
-        back to draft. Students only see published quizzes.
+        back to draft. Students only see published quizzes. The same quiz in the other
+        live batches changes status too.
       parameters:
       - description: Quiz ID
         in: path
@@ -5898,7 +6049,9 @@ paths:
     delete:
       description: The uploader (who must still own the course) deletes a video. Students'
         progress on it goes too, and its files are removed from storage. A video that
-        is still processing can't be deleted until it is ready or has failed.
+        is still processing can't be deleted until it is ready or has failed. Copies
+        of the video in the other live batches are deleted too; shared files are kept
+        while another copy still uses them.
       parameters:
       - description: Video ID
         in: path
@@ -5985,7 +6138,9 @@ paths:
       description: 'The uploader (who must still own the course) changes the title,
         the description students see under the player, the section (kind: offline
         or meet) or the tiers that can watch it. Omitted fields are left as they are;
-        an empty description removes it.'
+        an empty description removes it. Copies of the video in the other live batches
+        follow its title, description and tiers; kind only changes on this video,
+        and moving it to meet unlinks its copies.'
       parameters:
       - description: Video ID
         in: path
@@ -6093,6 +6248,9 @@ paths:
         every referenced file present with the right type, nothing outside the video's
         folder), removes stray files from earlier attempts and makes the video ready.
         If the check fails the video stays uploading, so it can be uploaded again.
+        When an offline video was created with syncBatches, ready copies are added
+        to the matching lesson of the other live batches; syncedCourseIds in the response
+        lists those batches.
       parameters:
       - description: Video ID
         in: path
