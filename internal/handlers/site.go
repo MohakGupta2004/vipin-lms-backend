@@ -61,7 +61,7 @@ func (h *SiteHandler) GetSiteOverview(w http.ResponseWriter, r *http.Request) {
 //	@Description	Admin only. Newest first. Optional filters: kind, course slug and q (name/email/company).
 //	@Tags			admin-site
 //	@Produce		json
-//	@Param			kind	query		string	false	"masterclass, diagnostic, contact, firms, newsletter or interest"
+//	@Param			kind	query		string	false	"masterclass, diagnostic, contact, firms, newsletter, interest or popup"
 //	@Param			course	query		string	false	"Only leads containing this course slug"
 //	@Param			q		query		string	false	"Case-insensitive search on name/email/company"
 //	@Param			limit	query		int		false	"Max results (default 50, max 200)"
@@ -110,7 +110,7 @@ func (h *SiteHandler) ListSiteLeads(w http.ResponseWriter, r *http.Request) {
 //	@Description	Admin only. Distinct lower-cased emails for one lead kind, optionally filtered by course slug.
 //	@Tags			admin-site
 //	@Produce		json
-//	@Param			kind	query		string	true	"masterclass, diagnostic, contact, firms, newsletter or interest"
+//	@Param			kind	query		string	true	"masterclass, diagnostic, contact, firms, newsletter, interest or popup"
 //	@Param			course	query		string	false	"Only leads containing this course slug"
 //	@Success		200		{object}	utils.JSONResponse{data=models.SiteLeadEmails}	"Emails"
 //	@Failure		400		{object}	utils.JSONResponse						"Invalid or missing kind"
@@ -140,7 +140,7 @@ func (h *SiteHandler) ListSiteLeadEmails(w http.ResponseWriter, r *http.Request)
 //	@Description	Admin only. One row per distinct phone with newest lead's name/email, optionally filtered by kind and course slug.
 //	@Tags			admin-site
 //	@Produce		json
-//	@Param			kind	query		string	false	"masterclass, diagnostic, contact, firms, newsletter or interest"
+//	@Param			kind	query		string	false	"masterclass, diagnostic, contact, firms, newsletter, interest or popup"
 //	@Param			course	query		string	false	"Only leads containing this course slug"
 //	@Success		200		{object}	utils.JSONResponse{data=models.SiteLeadPhones}	"Phones"
 //	@Failure		400		{object}	utils.JSONResponse						"Invalid kind"

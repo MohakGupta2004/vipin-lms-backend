@@ -22,7 +22,7 @@ const (
 	maxSiteEventsLimit     = 500
 )
 
-var siteLeadKinds = []string{"masterclass", "diagnostic", "contact", "firms", "newsletter", "interest"}
+var siteLeadKinds = []string{"masterclass", "diagnostic", "contact", "firms", "newsletter", "interest", "popup"}
 
 type SiteService struct {
 	repo *models.SiteRepository
@@ -75,7 +75,7 @@ func (s *SiteService) ListLeads(ctx context.Context, user *models.User, filter S
 		return nil, fmt.Errorf("%w: offset must be 0 or more", ErrInvalidInput)
 	}
 	if filter.Kind != "" && !isValidLeadKind(filter.Kind) {
-		return nil, fmt.Errorf("%w: kind must be one of masterclass, diagnostic, contact, firms, newsletter or interest", ErrInvalidInput)
+		return nil, fmt.Errorf("%w: kind must be one of masterclass, diagnostic, contact, firms, newsletter, interest or popup", ErrInvalidInput)
 	}
 	return s.repo.ListLeads(ctx, filter.Kind, filter.Course, filter.Q, filter.Limit, filter.Offset)
 }
@@ -87,7 +87,7 @@ func (s *SiteService) ListLeadEmails(ctx context.Context, user *models.User, kin
 	kind = strings.TrimSpace(kind)
 	course = strings.TrimSpace(course)
 	if !isValidLeadKind(kind) {
-		return nil, fmt.Errorf("%w: kind must be one of masterclass, diagnostic, contact, firms, newsletter or interest", ErrInvalidInput)
+		return nil, fmt.Errorf("%w: kind must be one of masterclass, diagnostic, contact, firms, newsletter, interest or popup", ErrInvalidInput)
 	}
 	return s.repo.ListLeadEmails(ctx, kind, course)
 }
@@ -99,7 +99,7 @@ func (s *SiteService) ListLeadPhones(ctx context.Context, user *models.User, kin
 	kind = strings.TrimSpace(kind)
 	course = strings.TrimSpace(course)
 	if kind != "" && !isValidLeadKind(kind) {
-		return nil, fmt.Errorf("%w: kind must be one of masterclass, diagnostic, contact, firms, newsletter or interest", ErrInvalidInput)
+		return nil, fmt.Errorf("%w: kind must be one of masterclass, diagnostic, contact, firms, newsletter, interest or popup", ErrInvalidInput)
 	}
 	return s.repo.ListLeadPhones(ctx, kind, course)
 }

@@ -2579,7 +2579,7 @@ paths:
       description: 'Admin only. Newest first. Optional filters: kind, course slug
         and q (name/email/company).'
       parameters:
-      - description: masterclass, diagnostic, contact, firms, newsletter or interest
+      - description: masterclass, diagnostic, contact, firms, newsletter, interest or popup
         in: query
         name: kind
         type: string
@@ -2635,7 +2635,7 @@ paths:
       description: Admin only. Distinct lower-cased emails for one lead kind, optionally
         filtered by course slug.
       parameters:
-      - description: masterclass, diagnostic, contact, firms, newsletter or interest
+      - description: masterclass, diagnostic, contact, firms, newsletter, interest or popup
         in: query
         name: kind
         required: true
@@ -2680,7 +2680,7 @@ paths:
       description: Admin only. One row per distinct phone with newest lead's name/email,
         optionally filtered by kind and course slug.
       parameters:
-      - description: masterclass, diagnostic, contact, firms, newsletter or interest
+      - description: masterclass, diagnostic, contact, firms, newsletter, interest or popup
         in: query
         name: kind
         type: string

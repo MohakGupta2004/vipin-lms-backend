@@ -818,7 +818,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "masterclass, diagnostic, contact, firms, newsletter or interest",
+                        "description": "masterclass, diagnostic, contact, firms, newsletter, interest or popup",
                         "name": "kind",
                         "in": "query"
                     },
@@ -906,7 +906,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "masterclass, diagnostic, contact, firms, newsletter or interest",
+                        "description": "masterclass, diagnostic, contact, firms, newsletter, interest or popup",
                         "name": "kind",
                         "in": "query",
                         "required": true
@@ -977,7 +977,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "masterclass, diagnostic, contact, firms, newsletter or interest",
+                        "description": "masterclass, diagnostic, contact, firms, newsletter, interest or popup",
                         "name": "kind",
                         "in": "query"
                     },

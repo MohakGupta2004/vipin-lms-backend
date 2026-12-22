@@ -811,7 +811,7 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "masterclass, diagnostic, contact, firms, newsletter or interest",
+                        "description": "masterclass, diagnostic, contact, firms, newsletter, interest or popup",
                         "name": "kind",
                         "in": "query"
                     },
@@ -899,7 +899,7 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "masterclass, diagnostic, contact, firms, newsletter or interest",
+                        "description": "masterclass, diagnostic, contact, firms, newsletter, interest or popup",
                         "name": "kind",
                         "in": "query",
                         "required": true
@@ -970,7 +970,7 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "masterclass, diagnostic, contact, firms, newsletter or interest",
+                        "description": "masterclass, diagnostic, contact, firms, newsletter, interest or popup",
                         "name": "kind",
                         "in": "query"
                     },

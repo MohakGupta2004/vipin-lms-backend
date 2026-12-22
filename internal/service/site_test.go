@@ -96,8 +96,8 @@ func TestSiteServiceValidatesLimitAndOffsets(t *testing.T) {
 
 func TestFillLeadKinds(t *testing.T) {
 	got := fillLeadKinds([]models.SiteKeyCount{{Key: "masterclass", Count: 3}, {Key: "contact", Count: 1}})
-	if len(got) != 6 {
-		t.Fatalf("got %d kinds, want 6", len(got))
+	if len(got) != 7 {
+		t.Fatalf("got %d kinds, want 7", len(got))
 	}
 	if got[0].Key != "masterclass" || got[0].Count != 3 {
 		t.Errorf("masterclass = %#v, want count 3", got[0])
