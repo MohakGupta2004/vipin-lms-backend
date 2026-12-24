@@ -22,7 +22,7 @@ var (
 // The website's course slugs that can have group batches (lib/data/batches.ts batchCourses).
 var siteBatchCourses = []string{"ifc", "csc-1", "csc-2", "cire", "rse", "llqp"}
 
-// Canadian time zones the website can label (PT, MT, CT, ET, AT).
+// Canadian time zones the website can label (PT, MT, CT, EST, AT).
 var siteBatchZones = []string{"America/Vancouver", "America/Edmonton", "America/Winnipeg", "America/Toronto", "America/Halifax"}
 
 var weekdays = []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
@@ -186,8 +186,9 @@ func normalizeSiteBatch(b *models.SiteBatch) error {
 		return invalid("registration can open only once the start date is confirmed")
 	case b.Status == "open" && (len(b.DaysOfWeek) == 0 || b.StartTime == nil || b.EndTime == nil):
 		return invalid("registration open needs class days and a start and end time")
-	case b.Timezone == "America/Vancouver" && b.StartTime != nil && b.EndTime != nil && (*b.StartTime >= "21:00" || *b.EndTime > "21:00"):
-		return invalid("Pacific class time must start before 21:00 and end by 21:00, so the Eastern time stays on the same day")
+	// The website shows EST as PT + 2 hours (Vipin's rule), so a PT class must end by 22:00.
+	case b.Timezone == "America/Vancouver" && b.StartTime != nil && b.EndTime != nil && (*b.StartTime >= "22:00" || *b.EndTime > "22:00"):
+		return invalid("Pacific class time must start before 22:00 and end by 22:00, so the EST time stays on the same day")
 	}
 
 	// Days in week order, each once.
