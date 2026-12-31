@@ -399,7 +399,7 @@ const docTemplate = `{
         },
         "/admin/people": {
             "get": {
-                "description": "Admin only. Students of one view: new, never_logged_in, not_enrolled or recently_enrolled.\nEvery person carries all of their enrollments, newest first.",
+                "description": "Admin only. Students of one view: new, never_logged_in, not_enrolled, recently_enrolled, verified or all.\nEvery person carries all of their enrollments, newest first.",
                 "produces": [
                     "application/json"
                 ],
@@ -410,7 +410,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "new, never_logged_in, not_enrolled or recently_enrolled",
+                        "description": "new, never_logged_in, not_enrolled, recently_enrolled, verified or all",
                         "name": "view",
                         "in": "query",
                         "required": true

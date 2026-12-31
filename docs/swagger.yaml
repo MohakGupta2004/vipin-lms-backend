@@ -2321,10 +2321,10 @@ paths:
   /admin/people:
     get:
       description: |-
-        Admin only. Students of one view: new, never_logged_in, not_enrolled or recently_enrolled.
+        Admin only. Students of one view: new, never_logged_in, not_enrolled, recently_enrolled, verified or all.
         Every person carries all of their enrollments, newest first.
       parameters:
-      - description: new, never_logged_in, not_enrolled or recently_enrolled
+      - description: new, never_logged_in, not_enrolled, recently_enrolled, verified or all
         in: query
         name: view
         required: true

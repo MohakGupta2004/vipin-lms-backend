@@ -18,7 +18,7 @@ const (
 )
 
 // adminPeopleViews are the lists of students the admin students page can show.
-var adminPeopleViews = []string{"new", "never_logged_in", "not_enrolled", "recently_enrolled"}
+var adminPeopleViews = []string{"new", "never_logged_in", "not_enrolled", "recently_enrolled", "verified", "all"}
 
 type AdminService struct {
 	repo *models.AdminRepository
@@ -43,7 +43,7 @@ func (s *AdminService) ListPeople(ctx context.Context, user *models.User, filter
 	}
 	filter.View = strings.TrimSpace(filter.View)
 	if !isValidPeopleView(filter.View) {
-		return nil, fmt.Errorf("%w: view must be one of new, never_logged_in, not_enrolled or recently_enrolled", ErrInvalidInput)
+		return nil, fmt.Errorf("%w: view must be one of new, never_logged_in, not_enrolled, recently_enrolled, verified or all", ErrInvalidInput)
 	}
 	if filter.Days == 0 {
 		filter.Days = defaultAdminDays
