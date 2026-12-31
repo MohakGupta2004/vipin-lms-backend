@@ -24,11 +24,11 @@ func NewAdminHandler(adminService *service.AdminService) *AdminHandler {
 // ListAdminPeople godoc
 //
 //	@Summary		List students for the admin
-//	@Description	Admin only. Students of one view: new, never_logged_in, not_enrolled or recently_enrolled.
+//	@Description	Admin only. Students of one view: new, never_logged_in, not_enrolled, recently_enrolled, verified or all.
 //	@Description	Every person carries all of their enrollments, newest first.
 //	@Tags			admin
 //	@Produce		json
-//	@Param			view	query		string									true	"new, never_logged_in, not_enrolled or recently_enrolled"
+//	@Param			view	query		string									true	"new, never_logged_in, not_enrolled, recently_enrolled, verified or all"
 //	@Param			days	query		int										false	"Window size in days (default 3, min 1, max 30)"
 //	@Param			limit	query		int										false	"Max students to return (default 50, max 200)"
 //	@Param			offset	query		int										false	"Number of students to skip (default 0)"

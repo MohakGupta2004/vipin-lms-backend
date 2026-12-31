@@ -120,6 +120,15 @@ func buildPeopleFilter(view string, windowStart time.Time) peopleFilter {
 			order: " ORDER BY (SELECT MAX(e.enrolled_at) FROM enrollments e WHERE e.user_id = u.id AND e.enrolled_at >= $1) DESC, u.id",
 			args:  []any{windowStart},
 		}
+	case "verified":
+		return peopleFilter{
+			where: " AND u.email_verified_at IS NOT NULL",
+			order: " ORDER BY u.created_at DESC, u.id",
+		}
+	case "all":
+		return peopleFilter{
+			order: " ORDER BY u.created_at DESC, u.id",
+		}
 	}
 	return peopleFilter{}
 }
@@ -129,7 +138,7 @@ func buildPeopleFilter(view string, windowStart time.Time) peopleFilter {
 func (r *AdminRepository) ListPeople(ctx context.Context, view string, days, limit, offset int, now time.Time) (*PeoplePage, error) {
 	windowStart := now.AddDate(0, 0, -days)
 	filter := buildPeopleFilter(view, windowStart)
-	if filter.where == "" {
+	if filter.order == "" {
 		return nil, fmt.Errorf("unknown people view %q", view)
 	}
 

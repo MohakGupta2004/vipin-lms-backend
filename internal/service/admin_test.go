@@ -30,6 +30,12 @@ func TestAdminServiceValidatesPeopleView(t *testing.T) {
 	if _, err := s.ListPeople(context.Background(), admin, PeopleFilter{View: "bad", Days: 3}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("ListPeople bad view err = %v, want ErrInvalidInput", err)
 	}
+	if !isValidPeopleView("verified") {
+		t.Errorf("isValidPeopleView(verified) = false, want true")
+	}
+	if !isValidPeopleView("all") {
+		t.Errorf("isValidPeopleView(all) = false, want true")
+	}
 }
 
 func TestAdminServiceValidatesDays(t *testing.T) {
